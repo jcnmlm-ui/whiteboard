@@ -1,0 +1,1063 @@
+(function(){
+"use strict";
+/* =====================================================================
+   隨手板 — 白板式隨手記錄
+   資料：items（便條 note / 群組 group）、rels（關聯）
+   後端：Supabase（登入 + 即時同步）；未設定時為「試用模式」，存在本機瀏覽器
+   ===================================================================== */
+const $=s=>document.querySelector(s);
+const CFG=window.SH_CONFIG||{};
+const T={items:'sh_items',rels:'sh_relations',bucket:'sh-files'};
+const pad=n=>String(n).padStart(2,'0');
+const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const addDays=(d,n)=>{const x=new Date(d.getFullYear(),d.getMonth(),d.getDate());x.setDate(x.getDate()+n);return x};
+const WK='日一二三四五六';
+const clone=o=>o==null?o:JSON.parse(JSON.stringify(o));
+const uuid=()=>(crypto&&crypto.randomUUID)?crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return (c==='x'?r:(r&3|8)).toString(16)});
+function h(t,a,...k){const e=document.createElement(t);for(const x in (a||{})){const v=a[x];
+  if(x==='class')e.className=v;else if(x==='text')e.textContent=v;else if(x.slice(0,2)==='on')e.addEventListener(x.slice(2),v);else if(v!==false&&v!=null)e.setAttribute(x,v)}
+  k.flat().forEach(c=>{if(c!=null&&c!==false)e.append(c)});return e}
+const A=(el,...k)=>{k.flat().forEach(c=>{if(c!=null&&c!==false)el.append(c)});return el};
+const LS={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v);return true}catch(e){return false}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
+
+/* ---------- 日期解析與倒數 ---------- */
+function parseQuick(src){
+  let s=src, now=new Date(), base=new Date(now.getFullYear(),now.getMonth(),now.getDate()), date=null, m;
+  if(m=s.match(/(\d{1,3})\s*(天|日|週|周)後/)){
+    date=addDays(base,(+m[1])*(/[週周]/.test(m[2])?7:1)); s=s.replace(m[0],' ');
+  }else if(m=s.match(/(下+)?(?:週|周|星期|禮拜)([一二三四五六日天])/)){
+    const wd=m[2]==='天'?0:WK.indexOf(m[2]); const dow=base.getDay();
+    if(m[1]){ const mon=addDays(base,-((dow+6)%7)); date=addDays(mon,7*m[1].length+(wd+6)%7); }
+    else date=addDays(base,(wd-dow+7)%7);
+    s=s.replace(m[0],' ');
+  }else if(m=s.match(/大後天|後天|明天|今天/)){
+    date=addDays(base,{'大後天':3,'後天':2,'明天':1,'今天':0}[m[0]]); s=s.replace(m[0],' ');
+  }else if(m=s.match(/(?:(\d{4})[\/\-年])?(\d{1,2})[\/月](\d{1,2})日?/)){
+    const mo=+m[2], da=+m[3];
+    if(mo>=1&&mo<=12&&da>=1&&da<=31){
+      let y=m[1]?+m[1]:base.getFullYear(); let d=new Date(y,mo-1,da);
+      if(d.getMonth()===mo-1){ if(!m[1]&&d<base) d=new Date(y+1,mo-1,da); date=d; s=s.replace(m[0],' '); }
+    }
+  }
+  let time='';
+  const tm=s.match(/(上午|早上|中午|下午|晚上)?\s*(\d{1,2})(?::(\d{2})|點半|點(?:(\d{1,2})分?)?)/);
+  if(tm && (date||tm[1]||tm[0].indexOf(':')>=0)){
+    let hh=+tm[2], mm=tm[3]!=null?+tm[3]:(tm[0].indexOf('半')>=0?30:(tm[4]!=null?+tm[4]:0)); const pre=tm[1];
+    if((pre==='下午'||pre==='晚上')&&hh<12)hh+=12;
+    if(pre==='中午'&&hh<11)hh+=12;
+    if((pre==='上午'||pre==='早上')&&hh===12)hh=0;
+    if(hh<24&&mm<60){
+      time=pad(hh)+':'+pad(mm); s=s.replace(tm[0],' ');
+      if(!date){ date=base; if(new Date(base.getFullYear(),base.getMonth(),base.getDate(),hh,mm)<=now) date=addDays(base,1); }
+    }
+  }
+  if(!date) return {text:src.trim(),due:''};
+  let text=s.replace(/\s+/g,' ').replace(/^[\s,，:：、\-]+|[\s,，:：、\-]+$/g,'');
+  if(!text) text=src.trim();
+  return {text,due:ymd(date)+(time?'T'+time:'')};
+}
+function fmtDue(c){
+  const p=c.due.split('T'); const dt=new Date(p[0]+'T00:00');
+  let s=(dt.getMonth()+1)+'/'+dt.getDate()+'（'+WK[dt.getDay()]+'）'; if(p[1]) s+=' '+p[1];
+  if(dt.getFullYear()!==new Date().getFullYear()) s=dt.getFullYear()+'/'+s; return s;
+}
+function spanTxt(m){return m<60?m+' 分鐘':m<1440?Math.floor(m/60)+' 小時':Math.floor(m/1440)+' 天'}
+function cd(c){
+  if(!c.due) return null;
+  if(c.done) return {text:'已完成',state:'done',urgent:false};
+  const now=new Date(), p=c.due.split('T'), dd=new Date(p[0]+'T00:00');
+  const today=new Date(now.getFullYear(),now.getMonth(),now.getDate());
+  const diff=Math.round((dd-today)/864e5);
+  if(p[1]){
+    const t=new Date(p[0]+'T'+p[1]), ms=t-now;
+    if(ms<0) return {text:'已逾時 '+spanTxt(Math.round(-ms/60000)),state:'over',urgent:true};
+    const m=Math.ceil(ms/60000);
+    if(m<60) return {text:m+' 分鐘後',state:'soon',urgent:true};
+    if(m<1440) return {text:Math.floor(m/60)+' 小時 '+(m%60)+' 分後',state:'soon',urgent:diff===0};
+    if(diff===1) return {text:'明天',state:'soon',urgent:false};
+    return {text:'還有 '+diff+' 天',state:'',urgent:false};
+  }
+  if(diff<0) return {text:diff===-1?'昨天到期':'逾期 '+(-diff)+' 天',state:'over',urgent:true};
+  if(diff===0) return {text:'今天',state:'soon',urgent:true};
+  if(diff===1) return {text:'明天',state:'soon',urgent:false};
+  return {text:'還有 '+diff+' 天',state:'',urgent:false};
+}
+function remindAt(c){
+  if(!c.due||c.done||c.remind==null||c.remind<0) return null;
+  const p=c.due.split('T'); const base=new Date(p[0]+'T'+(p[1]||'09:00'));
+  return new Date(base.getTime()-c.remind*60000);
+}
+
+/* ---------- 網址 ---------- */
+const URL_RE=/https?:\/\/[^\s<>"'）)」]+/g;
+function normUrl(s){
+  s=(s||'').trim(); if(!s) return '';
+  if(!/^[a-z][a-z0-9+.-]*:/i.test(s)) s='https://'+s;
+  try{const u=new URL(s); if(u.protocol!=='http:'&&u.protocol!=='https:') return ''; if(!u.hostname.includes('.')&&u.hostname!=='localhost') return ''; return u.href}catch(e){return ''}
+}
+function domainOf(u){try{return new URL(u).hostname.replace(/^www\./,'')}catch(e){return u}}
+function openUrl(u){ const n=normUrl(u); if(n) window.open(n,'_blank','noopener,noreferrer'); }
+
+/* ---------- 狀態 ---------- */
+const items=new Map(), rels=new Map();
+let sel=new Set(), selRel=null, linkFrom=null, multiMode=false;
+let tab='board', filter='all', edId=null, zTop=1, fresh=null;
+let view={x:40,y:40,k:1};
+const els=new Map();
+const PAD=14, HEAD=36;
+let B=null, uid=null, localMode=true;
+
+/* ---------- 資料 ↔ 資料庫列 ---------- */
+function toRowI(it){
+  return {id:it.id,kind:it.kind,text:it.text||'',x:it.x,y:it.y,w:it.w,h:it.kind==='group'?it.h:null,color:it.color||0,z:it.z||0,
+    parent_id:it.parent||null,collapsed:!!it.collapsed,
+    due:it.due?it.due.slice(0,10):null,due_time:(it.due&&it.due.length>10)?it.due.slice(11,16):null,
+    remind_min:it.remind==null?0:it.remind,done:!!it.done,urls:it.urls||[],image_path:it.img||null,created_at:new Date(it.created||Date.now()).toISOString()};
+}
+function fromRowI(r){
+  let due=''; if(r.due){due=String(r.due).slice(0,10); if(r.due_time) due+='T'+String(r.due_time).slice(0,5);}
+  return {id:r.id,kind:r.kind==='group'?'group':'note',text:r.text||'',x:+r.x||0,y:+r.y||0,w:+r.w||200,h:r.h==null?null:+r.h,color:r.color||0,z:r.z||0,
+    parent:r.parent_id||null,collapsed:!!r.collapsed,due,remind:r.remind_min==null?0:r.remind_min,done:!!r.done,
+    urls:Array.isArray(r.urls)?r.urls:[],img:r.image_path||'',created:r.created_at?Date.parse(r.created_at):Date.now()};
+}
+const toRowR=r=>({id:r.id,a:r.a,b:r.b,label:r.label||'',directed:!!r.directed,created_at:new Date(r.created||Date.now()).toISOString()});
+const fromRowR=r=>({id:r.id,a:r.a,b:r.b,label:r.label||'',directed:!!r.directed,created:r.created_at?Date.parse(r.created_at):Date.now()});
+
+/* ---------- 版面輔助 ---------- */
+const hOf=id=>{const e=els.get(id);const v=e&&e.offsetHeight;return v||80};
+function abs(n){ if(n.parent){const p=items.get(n.parent); if(p) return {x:p.x+n.x,y:p.y+n.y}} return {x:n.x,y:n.y} }
+function rectOf(it){ if(it.kind==='group') return {x:it.x,y:it.y,w:it.w,h:it.collapsed?40:it.h}; const a=abs(it); return {x:a.x,y:a.y,w:it.w,h:hOf(it.id)} }
+function isHidden(it){ if(it.kind==='note'&&it.parent){const p=items.get(it.parent); return !!(p&&p.collapsed)} return false }
+function visOf(it){ if(it.kind==='note'&&it.parent){const p=items.get(it.parent); if(p&&p.collapsed) return p} return it }
+const kids=gid=>[...items.values()].filter(n=>n.parent===gid);
+function titleOf(it){
+  const t=(it.text||'').split('\n')[0].trim(); if(t) return t;
+  if(it.urls&&it.urls[0]) return domainOf(it.urls[0]); return it.img?'（圖片）':(it.kind==='group'?'（未命名群組）':'（空白）');
+}
+
+/* =====================================================================
+   交易 tx：所有改動都走這裡 → 自動記錄復原、排入同步
+   ===================================================================== */
+let rec=null; const undoS=[], redoS=[];
+function touch(kind,id){ if(!rec) return; const k=kind+':'+id; if(!rec.has(k)){const m=kind==='item'?items:rels; rec.set(k,{kind,id,before:clone(m.get(id)||null)})} }
+function put(kind,obj){ touch(kind,obj.id); (kind==='item'?items:rels).set(obj.id,obj); }
+function del(kind,id){ touch(kind,id); (kind==='item'?items:rels).delete(id); }
+function upd(id,patch){ const o=items.get(id); if(!o) return; touch('item',id); Object.assign(o,patch); }
+function tx(label,fn,opt){
+  opt=opt||{}; rec=new Map(); let out;
+  try{ out=fn(); } finally { var r=rec; rec=null; }
+  const changes=[];
+  r.forEach(c=>{ const m=c.kind==='item'?items:rels; const after=clone(m.get(c.id)||null);
+    if(JSON.stringify(after)!==JSON.stringify(c.before)) changes.push({kind:c.kind,id:c.id,before:c.before,after}); });
+  if(!changes.length) return out;
+  changes.forEach(c=>enqueue(c.kind,c.id,c.after?'up':'del'));
+  const last=undoS[undoS.length-1], now=Date.now();
+  if(opt.key&&last&&last.key===opt.key&&now-last.t<4000){
+    changes.forEach(c=>{const e=last.changes.find(x=>x.kind===c.kind&&x.id===c.id); if(e) e.after=c.after; else last.changes.push(c)}); last.t=now;
+  }else{ undoS.push({label,key:opt.key||null,t:now,changes}); if(undoS.length>150) undoS.shift(); }
+  redoS.length=0; renderAll(); return out;
+}
+function applyHist(h,dir){
+  const list=dir==='undo'?[...h.changes].reverse():h.changes;
+  list.forEach(c=>{ const m=c.kind==='item'?items:rels; const val=dir==='undo'?c.before:c.after;
+    if(val) m.set(c.id,clone(val)); else m.delete(c.id); enqueue(c.kind,c.id,val?'up':'del'); });
+  sel=new Set([...sel].filter(id=>items.has(id))); if(selRel&&!rels.has(selRel)) selRel=null; if(linkFrom&&!items.has(linkFrom)) setLinkFrom(null);
+  renderAll();
+}
+function undo(){ const h=undoS.pop(); if(!h){toast('沒有可以復原的動作');return} redoS.push(h); applyHist(h,'undo'); toast('已復原：'+h.label,{action:'重做',fn:redo}); }
+function redo(){ const h=redoS.pop(); if(!h){toast('沒有可以重做的動作');return} undoS.push(h); applyHist(h,'redo'); toast('已重做：'+h.label); }
+
+/* =====================================================================
+   同步佇列（先寫本機畫面，再背景送出；失敗自動重試）
+   ===================================================================== */
+const pend={item:new Map(),rel:new Map()}; let vctr=0, flushing=false, flushT=null, online=true, cacheT=null;
+function enqueue(kind,id,op){ pend[kind].set(id,{op,v:++vctr}); cacheSoon(); if(B&&uid) flushSoon(350); }
+function flushSoon(ms){ clearTimeout(flushT); flushT=setTimeout(flush,ms==null?350:ms); }
+function pendCount(){return pend.item.size+pend.rel.size}
+async function flush(){
+  if(flushing||!B||!uid) return;
+  if(!pendCount()){ setStatus(); return; }
+  flushing=true; setStatus();
+  const snap={item:new Map(pend.item),rel:new Map(pend.rel)};
+  try{
+    const upG=[],upN=[],upR=[],delR=[],delI=[];
+    snap.item.forEach((p,id)=>{ if(p.op==='up'){const it=items.get(id); if(it)(it.kind==='group'?upG:upN).push(toRowI(it))} else delI.push(id) });
+    snap.rel.forEach((p,id)=>{ if(p.op==='up'){const r=rels.get(id); if(r) upR.push(toRowR(r))} else delR.push(id) });
+    if(upG.length) await B.upsert(T.items,upG);
+    if(upN.length) await B.upsert(T.items,upN);
+    if(upR.length) await B.upsert(T.rels,upR);
+    if(delR.length) await B.remove(T.rels,delR);
+    if(delI.length) await B.remove(T.items,delI);
+    ['item','rel'].forEach(k=>snap[k].forEach((p,id)=>{const c=pend[k].get(id); if(c&&c.v===p.v) pend[k].delete(id)}));
+    online=true; flushing=false; cacheSoon(); setStatus();
+    if(pendCount()) flushSoon(300);
+  }catch(e){
+    console.warn('sync failed',e); online=false; flushing=false; setStatus(); flushSoon(8000);
+    if(e&&(e.code==='42501'||e.status===403)) toast('沒有寫入權限：請確認登入的 Email 已加入白名單',{ms:6000});
+  }
+}
+function setStatus(){
+  const b=$('#sync'); b.classList.remove('bad'); let t='',full='';
+  const n=pendCount();
+  if(!B){t='載入中';full='載入中…'}
+  else if(B.mode==='local'){t='試用模式';full='試用模式：資料只存在這個瀏覽器'}
+  else if(!uid){t='未登入';full='未登入'}
+  else if(!online){b.classList.add('bad');t='離線'+(n?'·'+n:'');full='離線'+(n?'，'+n+' 項待同步（恢復連線後自動送出）':'')}
+  else{t=n?'同步中':'已同步';full=n?'同步中…（'+n+' 項）':'已同步到雲端'}
+  b.textContent=t; b.title=full; b.setAttribute('aria-label','同步狀態：'+full);
+}
+$('#sync').onclick=()=>{ if(B&&uid){ if(pendCount()) flush(); else resync(true); toast('同步中…'); } };
+function cacheSoon(){ clearTimeout(cacheT); cacheT=setTimeout(saveCache,500); }
+function saveCache(){
+  if(!B||B.mode==='local'||!uid) return;
+  LS.set('sh.cache',JSON.stringify({uid,items:[...items.values()],rels:[...rels.values()],pend:{item:[...pend.item],rel:[...pend.rel]},view}));
+}
+function loadCache(u){
+  try{ const c=JSON.parse(LS.get('sh.cache')||'null'); if(!c||c.uid!==u) return;
+    c.items.forEach(i=>{items.set(i.id,i); if(i.z>zTop)zTop=i.z}); c.rels.forEach(r=>rels.set(r.id,r));
+    (c.pend.item||[]).forEach(([id,p])=>pend.item.set(id,p)); (c.pend.rel||[]).forEach(([id,p])=>pend.rel.set(id,p));
+    vctr=Math.max(vctr,...[...pend.item.values(),...pend.rel.values()].map(p=>p.v),0);
+  }catch(e){}
+}
+function mergeRemote(d){
+  const ri=new Set(), rr=new Set();
+  d.items.forEach(r=>{ ri.add(r.id); if(!pend.item.has(r.id)){ const it=fromRowI(r); items.set(it.id,it); if(it.z>zTop)zTop=it.z } });
+  d.rels.forEach(r=>{ rr.add(r.id); if(!pend.rel.has(r.id)) rels.set(r.id,fromRowR(r)) });
+  [...items.keys()].forEach(id=>{ if(!ri.has(id)&&!pend.item.has(id)) items.delete(id) });
+  [...rels.keys()].forEach(id=>{ if(!rr.has(id)&&!pend.rel.has(id)) rels.delete(id) });
+  items.forEach(it=>{ if(it.parent&&!items.has(it.parent)) it.parent=null });
+  [...rels.entries()].forEach(([id,r])=>{ if(!items.has(r.a)||!items.has(r.b)) rels.delete(id) });
+  sel=new Set([...sel].filter(id=>items.has(id)));
+}
+let resyncAt=0;
+async function resync(force){
+  if(!B||!uid||B.mode==='local') return; if(!force&&Date.now()-resyncAt<30000) return; resyncAt=Date.now();
+  try{ const d=await B.loadAll(); mergeRemote(d); online=true; setStatus(); if(!dragging) renderAll(); else needRender=true; }
+  catch(e){ online=false; setStatus(); }
+}
+function onRemote(kind,type,row,old){
+  const m=kind==='item'?items:rels; const id=(row&&row.id)||(old&&old.id); if(!id||pend[kind].has(id)) return;
+  if(type==='DELETE'){ m.delete(id); if(kind==='item'){[...rels.entries()].forEach(([k,r])=>{if(r.a===id||r.b===id)rels.delete(k)})} }
+  else if(row){ const v=kind==='item'?fromRowI(row):fromRowR(row); m.set(id,v); if(v.z>zTop) zTop=v.z; }
+  if(dragging) needRender=true; else renderAll();
+}
+
+/* ---------- 後端：本機（試用）---------- */
+function makeLocal(){
+  const KEY='sh.local';
+  const ld=()=>{try{return JSON.parse(LS.get(KEY))||{items:[],rels:[]}}catch(e){return{items:[],rels:[]}}};
+  const sv=d=>{ if(!LS.set(KEY,JSON.stringify(d))) throw new Error('quota') };
+  return {mode:'local',
+    async getSession(){return {user:{id:'local',email:''}}},
+    async loadAll(){const d=ld();return {items:d.items,rels:d.rels}},
+    async upsert(t,rows){const d=ld(),k=t===T.items?'items':'rels'; rows.forEach(r=>{const i=d[k].findIndex(x=>x.id===r.id); if(i>=0)d[k][i]=r; else d[k].push(r)}); sv(d)},
+    async remove(t,ids){const d=ld(); if(t===T.items){d.items=d.items.filter(x=>ids.indexOf(x.id)<0); d.items.forEach(x=>{if(ids.indexOf(x.parent_id)>=0)x.parent_id=null}); d.rels=d.rels.filter(r=>ids.indexOf(r.a)<0&&ids.indexOf(r.b)<0)} else d.rels=d.rels.filter(x=>ids.indexOf(x.id)<0); sv(d)},
+    subscribe(){return ()=>{}},
+    async putImage(blob){ return await new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.onerror=rej;fr.readAsDataURL(blob)}) },
+    async signedUrl(p){return p}, async signOut(){}
+  };
+}
+/* ---------- 後端：Supabase ---------- */
+function makeSupabase(){
+  const sb=window.supabase.createClient(CFG.url,CFG.key,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+  let session=null, ch=null;
+  const api={mode:'supabase', sb,
+    async getSession(){const {data}=await sb.auth.getSession(); session=data.session; return session},
+    uid(){return session&&session.user.id}, email(){return session&&session.user.email},
+    async sendLink(email){ const {error}=await sb.auth.signInWithOtp({email,options:{shouldCreateUser:true,emailRedirectTo:location.origin+location.pathname}}); if(error) throw error },
+    async verify(email,token){ const {data,error}=await sb.auth.verifyOtp({email,token,type:'email'}); if(error) throw error; session=data.session; return session },
+    async signOut(){ await sb.auth.signOut(); session=null },
+    async loadAll(){
+      const out={items:[],rels:[]};
+      for(const [t,k] of [[T.items,'items'],[T.rels,'rels']]){
+        for(let from=0;;from+=1000){
+          const {data,error}=await sb.from(t).select('*').order('created_at').range(from,from+999); if(error) throw error;
+          out[k].push(...data); if(data.length<1000) break;
+        }
+      }
+      return out;
+    },
+    async upsert(t,rows){ const {error}=await sb.from(t).upsert(rows,{onConflict:'id'}); if(error) throw error },
+    async remove(t,ids){ const {error}=await sb.from(t).delete().in('id',ids); if(error) throw error },
+    subscribe(cb,onUp,onDown){
+      if(ch) sb.removeChannel(ch);
+      let was=false;
+      ch=sb.channel('sh-'+Date.now())
+        .on('postgres_changes',{event:'*',schema:'public',table:T.items},p=>cb('item',p.eventType,p.new,p.old))
+        .on('postgres_changes',{event:'*',schema:'public',table:T.rels},p=>cb('rel',p.eventType,p.new,p.old))
+        .subscribe(st=>{ if(st==='SUBSCRIBED'){ if(was) onUp(); was=true } else if(st==='CHANNEL_ERROR'||st==='TIMED_OUT'||st==='CLOSED'){ onDown&&onDown() } });
+      return ()=>{ if(ch) sb.removeChannel(ch); ch=null };
+    },
+    async putImage(blob){ const ext=blob.type==='image/png'?'png':blob.type==='image/webp'?'webp':'jpg'; const path=session.user.id+'/'+uuid()+'.'+ext;
+      const {error}=await sb.storage.from(T.bucket).upload(path,blob,{contentType:blob.type,upsert:false}); if(error) throw error; return path },
+    async signedUrl(path){ const {data,error}=await sb.storage.from(T.bucket).createSignedUrl(path,3600); if(error) throw error; return data.signedUrl }
+  };
+  return api;
+}
+const imgCache=new Map(), imgBusy=new Set();
+function imgUrl(path){
+  if(!path) return ''; if(path.indexOf('data:')===0) return path;
+  const c=imgCache.get(path); if(c&&c.exp>Date.now()) return c.url;
+  if(!imgBusy.has(path)&&B){ imgBusy.add(path); B.signedUrl(path).then(u=>{imgCache.set(path,{url:u,exp:Date.now()+50*60000});imgBusy.delete(path);if(!dragging)renderAll()}).catch(()=>{imgBusy.delete(path)}); }
+  return c?c.url:'';
+}
+
+/* ---------- 提示 ---------- */
+let toastT=null;
+function toast(msg,o){
+  o=o||{}; const t=$('#toast'); t.textContent=''; t.append(h('span',{text:msg}));
+  if(o.action) t.append(h('button',{text:o.action,onclick:()=>{t.classList.remove('on');o.fn&&o.fn()}}));
+  if(o.sticky) t.append(h('button',{text:'知道了',onclick:()=>t.classList.remove('on')}));
+  t.classList.add('on'); clearTimeout(toastT); if(!o.sticky) toastT=setTimeout(()=>t.classList.remove('on'),o.ms||(o.action?5500:3200));
+}
+function dialog(o){
+  const box=$('#dlgBox'), wrap=$('#dlg'); box.textContent='';
+  const close=()=>{wrap.classList.remove('on')};
+  const inp=o.input===false?null:h('input',{type:'text',value:o.value||'',placeholder:o.placeholder||'',maxlength:o.max||200,'aria-label':o.title});
+  const ok=()=>{ close(); o.onOk&&o.onOk(inp?inp.value.trim():true) };
+  A(box,h('h2',{text:o.title}), o.body||null, inp?h('div',{class:'fr'},inp):null,
+    h('div',{class:'fr',style:'justify-content:flex-end'},h('button',{class:'btn',text:'取消',onclick:close}),h('button',{class:'btn pri',text:o.ok||'確定',onclick:ok})));
+  if(inp) inp.addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();ok()} if(e.key==='Escape'){e.stopPropagation();close()} });
+  wrap.onpointerdown=e=>{ if(e.target===wrap) close() };
+  wrap.classList.add('on'); if(inp) setTimeout(()=>{inp.focus();inp.select()},30);
+}
+
+/* =====================================================================
+   項目操作
+   ===================================================================== */
+function centerWorld(){ const r=$('#board').getBoundingClientRect(); return {x:(r.width/2-view.x)/view.k,y:(r.height/2-view.y)/view.k}; }
+function mkNote(o){
+  const cn=centerWorld(), n=[...items.values()].filter(i=>i.kind==='note'&&!i.parent).length, w=(o&&o.w)||200;
+  return Object.assign({id:uuid(),kind:'note',text:'',x:Math.round(cn.x-w/2+((n%6)-2.5)*26),y:Math.round(cn.y-50+((n%6)-2.5)*22),w,h:null,
+    color:0,z:++zTop,parent:null,collapsed:false,due:'',remind:0,done:false,urls:[],img:'',created:Date.now()},o||{});
+}
+function addNote(o,label){ const it=mkNote(o); fresh=it.id; tx(label||'新增',()=>put('item',it)); return it.id; }
+function newGroupName(){ return '群組 '+([...items.values()].filter(i=>i.kind==='group').length+1) }
+
+function setParent(n,gid){ // 需在 tx 內呼叫
+  touch('item',n.id); const a=abs(n);
+  if(gid){ const g=items.get(gid); touch('item',gid); n.parent=gid; n.x=Math.max(8,Math.round(a.x-g.x)); n.y=Math.max(HEAD+6,Math.round(a.y-g.y));
+    g.w=Math.max(g.w,n.x+n.w+PAD); g.h=Math.max(g.h,n.y+hOf(n.id)+PAD); }
+  else { n.parent=null; n.x=Math.round(a.x); n.y=Math.round(a.y); }
+}
+function placeInGroup(n,gid){ // 從編輯視窗加入群組：放到群組內最下方的空位
+  const g=items.get(gid); let y=HEAD+PAD; kids(gid).forEach(k=>{ if(k.id!==n.id) y=Math.max(y,k.y+hOf(k.id)+10) });
+  touch('item',n.id); touch('item',gid); n.parent=gid; n.x=PAD; n.y=Math.round(y);
+  g.w=Math.max(g.w,n.x+n.w+PAD); g.h=Math.max(g.h,n.y+hOf(n.id)+PAD);
+}
+function groupSelected(){
+  const notes=[...sel].map(id=>items.get(id)).filter(i=>i&&i.kind==='note');
+  if(notes.length<2){ toast('至少選兩張便條才能群組'); return }
+  const rs=notes.map(n=>({n,a:abs(n),h:hOf(n.id)}));
+  const minx=Math.min(...rs.map(r=>r.a.x)), miny=Math.min(...rs.map(r=>r.a.y)), maxx=Math.max(...rs.map(r=>r.a.x+r.n.w)), maxy=Math.max(...rs.map(r=>r.a.y+r.h));
+  const g={id:uuid(),kind:'group',text:newGroupName(),x:Math.round(minx-PAD),y:Math.round(miny-PAD-HEAD),w:Math.round(maxx-minx+PAD*2),h:Math.round(maxy-miny+PAD*2+HEAD),
+    color:5,z:0,parent:null,collapsed:false,due:'',remind:0,done:false,urls:[],img:'',created:Date.now()};
+  const had=new Set(); rs.forEach(r=>{ if(r.n.parent) had.add(r.n.parent) });
+  tx('建立群組',()=>{ put('item',g); rs.forEach(r=>{ touch('item',r.n.id); r.n.parent=g.id; r.n.x=Math.round(r.a.x-g.x); r.n.y=Math.round(r.a.y-g.y); });
+    had.forEach(pid=>{ if(items.has(pid)&&!kids(pid).length) del('item',pid) }); });
+  sel=new Set([g.id]); fresh=g.id; renderAll();
+  dialog({title:'為群組命名',value:g.text,placeholder:'例如：本週待辦',onOk:v=>{ if(v&&v!==g.text) tx('群組命名',()=>upd(g.id,{text:v})) }});
+}
+function ungroup(gid){
+  const g=items.get(gid); if(!g||g.kind!=='group') return;
+  const ch=kids(gid);
+  tx('解散群組',()=>{ ch.forEach(n=>{ touch('item',n.id); n.parent=null; n.x=Math.round(g.x+n.x); n.y=Math.round(g.y+n.y); }); removeItemTx(gid); });
+  sel=new Set(ch.map(n=>n.id)); renderAll();
+  toast('已解散「'+titleOf(g)+'」，'+ch.length+' 張便條保留在原位',{action:'復原',fn:undo});
+}
+function removeItemTx(id){ rels.forEach((r,rid)=>{ if(r.a===id||r.b===id) del('rel',rid) }); del('item',id); }
+function deleteItems(ids){
+  const all=new Set(); ids.forEach(id=>{ const it=items.get(id); if(!it) return; all.add(id); if(it.kind==='group') kids(id).forEach(k=>all.add(k.id)) });
+  if(!all.size) return; const nm=all.size===1?titleOf(items.get([...all][0])):null;
+  tx('刪除',()=>{ all.forEach(id=>removeItemTx(id)) });
+  sel=new Set(); selRel=null; if(edId&&!items.has(edId)) closeEditor(); renderAll();
+  toast(all.size===1?'已刪除「'+nm+'」':'已刪除 '+all.size+' 項（含群組內容）',{action:'復原',fn:undo});
+}
+function leaveGroup(ids){
+  const list=ids.map(id=>items.get(id)).filter(n=>n&&n.kind==='note'&&n.parent); if(!list.length) return;
+  tx('移出群組',()=>{ list.forEach(n=>setParent(n,null)) }); toast('已移出群組',{action:'復原',fn:undo});
+}
+function toggleCollapse(gid){ const g=items.get(gid); if(!g) return; selRel=null; tx(g.collapsed?'展開群組':'收合群組',()=>upd(gid,{collapsed:!g.collapsed})); }
+function fitGroup(gid){
+  const g=items.get(gid), ch=kids(gid); if(!g||!ch.length){toast('群組裡還沒有便條');return}
+  const rs=ch.map(n=>({n,h:hOf(n.id)}));
+  const minx=Math.min(...rs.map(r=>r.n.x)), miny=Math.min(...rs.map(r=>r.n.y)), maxx=Math.max(...rs.map(r=>r.n.x+r.n.w)), maxy=Math.max(...rs.map(r=>r.n.y+r.h));
+  const dx=minx-PAD, dy=miny-HEAD-PAD;
+  tx('貼合群組',()=>{ touch('item',gid); g.x+=dx; g.y+=dy; g.w=Math.round(maxx-minx+PAD*2); g.h=Math.round(maxy-miny+PAD*2+HEAD);
+    rs.forEach(r=>{ touch('item',r.n.id); r.n.x=Math.round(r.n.x-dx); r.n.y=Math.round(r.n.y-dy) }) });
+}
+function newEmptyGroup(){
+  const cn=centerWorld(), g={id:uuid(),kind:'group',text:newGroupName(),x:Math.round(cn.x-170),y:Math.round(cn.y-110),w:340,h:240,color:5,z:0,parent:null,collapsed:false,due:'',remind:0,done:false,urls:[],img:'',created:Date.now()};
+  fresh=g.id; tx('新增群組',()=>put('item',g)); sel=new Set([g.id]); renderAll();
+  toast('把便條拖進群組框就會加入；拖出去就會離開');
+  dialog({title:'為群組命名',value:g.text,onOk:v=>{ if(v&&v!==g.text) tx('群組命名',()=>upd(g.id,{text:v})) }});
+}
+function relBetween(a,b){ let f=null; rels.forEach((r,id)=>{ if((r.a===a&&r.b===b)||(r.a===b&&r.b===a)) f=id }); return f }
+function toggleRel(a,b){
+  const ex=relBetween(a,b);
+  if(ex){ tx('取消關聯',()=>del('rel',ex)); toast('已取消關聯',{action:'復原',fn:undo}); }
+  else{ const r={id:uuid(),a,b,label:'',directed:false,created:Date.now()}; tx('建立關聯',()=>put('rel',r)); toast('已關聯。點一下連線可以加標籤、箭頭',{action:'復原',fn:undo}); }
+}
+function setLinkFrom(id){
+  linkFrom=id; const hint=$('#hint');
+  if(id){ $('#hintTx').textContent='點選要和「'+titleOf(items.get(id)).slice(0,12)+'」關聯的項目'; hint.style.display='flex'; } else hint.style.display='none';
+}
+$('#hintX').onclick=()=>{ setLinkFrom(null); renderAll() };
+
+/* =====================================================================
+   白板繪製
+   ===================================================================== */
+function paintNote(el,id,c,focus){
+  el.className='card c'+(c.color||0)+(c.done?' done':'')+(sel.has(id)?' sel':'')+(linkFrom===id?' lf':'')+(focus&&!focus.has(id)?' dim':'');
+  const a=abs(c); el.style.width=c.w+'px'; el.style.transform='translate('+a.x+'px,'+a.y+'px)'; el.style.zIndex=c.z||1; el.style.display=isHidden(c)?'none':'';
+  const im=el.querySelector('.im'), src=imgUrl(c.img);
+  if(c.img){ im.style.display='block'; if(src&&im.getAttribute('src')!==src) im.src=src; } else { im.removeAttribute('src'); im.style.display='none'; }
+  const tx_=el.querySelector('.tx'); tx_.textContent=c.text; tx_.style.display=c.text?'block':'none';
+  const ub=el.querySelector('.urls'); const key=(c.urls||[]).join('|');
+  if(ub.dataset.k!==key){ ub.dataset.k=key; ub.textContent=''; (c.urls||[]).forEach(u=>ub.append(h('span',{class:'u','data-url':u,title:u,text:'🔗 '+domainOf(u)}))); }
+  ub.style.display=(c.urls&&c.urls.length)?'flex':'none';
+  const du=el.querySelector('.due'), k=cd(c);
+  if(k){ du.style.display='inline-block'; du.textContent='📅 '+fmtDue(c)+' · '+k.text; du.dataset.s=k.state; } else du.style.display='none';
+}
+function paintGroup(el,id,g){
+  const n=kids(id).length;
+  el.className='group c'+(g.color||0)+(g.collapsed?' col':'')+(sel.has(id)?' sel':'')+(linkFrom===id?' lf':'');
+  el.style.width=g.w+'px'; el.style.height=(g.collapsed?40:g.h)+'px'; el.style.transform='translate('+g.x+'px,'+g.y+'px)';
+  el.querySelector('.gt').textContent=g.text||'（未命名群組）'; el.querySelector('.cnt').textContent=n+' 項';
+  const tg=el.querySelector('.tg'); tg.textContent=g.collapsed?'▸':'▾'; tg.setAttribute('aria-label',g.collapsed?'展開群組':'收合群組');
+  el.style.zIndex=1;
+}
+function mkNoteEl(id){ return h('div',{class:'card','data-id':id},h('img',{class:'im',alt:'',draggable:'false'}),h('div',{class:'tx'}),h('div',{class:'urls'}),h('div',{class:'due'}),h('div',{class:'rs'})) }
+function mkGroupEl(id){ return h('div',{class:'group','data-id':id},h('div',{class:'ghead'},h('button',{class:'tg','data-act':'toggle'}),h('span',{class:'gt'}),h('span',{class:'cnt'})),h('div',{class:'rs'})) }
+function focusSet(){
+  if(sel.size!==1||selRel) return null; const id=[...sel][0]; const s=new Set([id]); let any=false;
+  rels.forEach(r=>{ if(r.a===id){s.add(r.b);any=true} else if(r.b===id){s.add(r.a);any=true} });
+  return any?s:null;
+}
+function renderBoard(){
+  const gl=$('#groups'), cl=$('#cards'), fs=focusSet(); const seen=new Set();
+  items.forEach((it,id)=>{ seen.add(id); let el=els.get(id);
+    if(!el){ el=it.kind==='group'?mkGroupEl(id):mkNoteEl(id); els.set(id,el); (it.kind==='group'?gl:cl).append(el); if(fresh===id) el.classList.add('pop'); }
+    if(it.kind==='group') paintGroup(el,id,it); else paintNote(el,id,it,fs);
+  });
+  els.forEach((el,id)=>{ if(!seen.has(id)){el.remove();els.delete(id)} });
+  fresh=null; $('#empty').style.display=items.size?'none':'flex'; drawLinks();
+}
+function edgePt(c,hw,hh,t){ const dx=t.x-c.x, dy=t.y-c.y; if(!dx&&!dy) return c; const s=Math.min(hw/(Math.abs(dx)||1e-9),hh/(Math.abs(dy)||1e-9)); return {x:c.x+dx*s,y:c.y+dy*s}; }
+const NS='http://www.w3.org/2000/svg';
+const svgEl=(n,a)=>{const e=document.createElementNS(NS,n); for(const k in a) e.setAttribute(k,a[k]); return e};
+function drawLinks(){
+  const svg=$('#links'); svg.textContent='';
+  if(tab!=='board') return;
+  const fs=focusSet(), fid=fs?[...sel][0]:null;
+  rels.forEach((r,id)=>{
+    const A=items.get(r.a), Bb=items.get(r.b); if(!A||!Bb) return;
+    const VA=visOf(A), VB=visOf(Bb); if(VA===VB) return;
+    const ra=rectOf(VA), rb=rectOf(VB);
+    const ca={x:ra.x+ra.w/2,y:ra.y+ra.h/2}, cb={x:rb.x+rb.w/2,y:rb.y+rb.h/2};
+    const p1=edgePt(ca,ra.w/2,ra.h/2,cb), p2=edgePt(cb,rb.w/2,rb.h/2,ca);
+    const on=selRel===id, dim=!!fs&&!(r.a===fid||r.b===fid);
+    const d='M'+p1.x+' '+p1.y+' L'+p2.x+' '+p2.y;
+    svg.append(svgEl('path',{d,class:'lk'+(on?' on':'')+(dim?' dim':'')}));
+    const startDot=svgEl('circle',{cx:p1.x,cy:p1.y,r:4}); svg.append(startDot);
+    if(r.directed){
+      const ang=Math.atan2(p2.y-p1.y,p2.x-p1.x), L=13, W=6.5, bx=p2.x-Math.cos(ang)*L, by=p2.y-Math.sin(ang)*L;
+      const pts=p2.x+','+p2.y+' '+(bx+Math.cos(ang+Math.PI/2)*W)+','+(by+Math.sin(ang+Math.PI/2)*W)+' '+(bx+Math.cos(ang-Math.PI/2)*W)+','+(by+Math.sin(ang-Math.PI/2)*W);
+      svg.append(svgEl('polygon',{points:pts,class:'ar'+(on?' on':'')+(dim?' dim':'')}));
+    }else svg.append(svgEl('circle',{cx:p2.x,cy:p2.y,r:4}));
+    if(r.label){ const t=svgEl('text',{x:(p1.x+p2.x)/2,y:(p1.y+p2.y)/2-6,class:'lbl'+(dim?' dim':'')}); t.textContent=r.label; svg.append(t); }
+    svg.append(svgEl('path',{d,class:'hit','data-link':id}));
+  });
+}
+let linkRaf=0; function drawLinksSoon(){ if(linkRaf) return; linkRaf=requestAnimationFrame(()=>{linkRaf=0;drawLinks()}) }
+
+function applyView(){
+  $('#world').style.transform='translate('+view.x+'px,'+view.y+'px) scale('+view.k+')';
+  const b=$('#board'), s=24*view.k; b.style.backgroundSize=s+'px '+s+'px'; b.style.backgroundPosition=view.x+'px '+view.y+'px';
+}
+let vsT=null; function saveView(){clearTimeout(vsT);vsT=setTimeout(()=>LS.set('sh.view',JSON.stringify(view)),300)}
+function zoomAt(f,cx,cy){
+  const nk=Math.max(.2,Math.min(2.5,view.k*f)); const wx=(cx-view.x)/view.k, wy=(cy-view.y)/view.k;
+  view.k=nk; view.x=cx-wx*nk; view.y=cy-wy*nk; applyView(); saveView();
+}
+function fitAll(){
+  let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9,n=0;
+  items.forEach(it=>{ if(isHidden(it)) return; const r=rectOf(it); n++; x0=Math.min(x0,r.x);y0=Math.min(y0,r.y);x1=Math.max(x1,r.x+r.w);y1=Math.max(y1,r.y+r.h) });
+  if(!n){view={x:40,y:40,k:1};applyView();return}
+  const r=$('#board').getBoundingClientRect(), pw=60;
+  const k=Math.max(.2,Math.min(1.2,Math.min((r.width-pw*2)/(x1-x0||1),(r.height-pw*2)/(y1-y0||1))));
+  view.k=k; view.x=(r.width-(x1-x0)*k)/2-x0*k; view.y=(r.height-(y1-y0)*k)/2-y0*k; applyView(); saveView();
+}
+function focusItem(id){
+  let it=items.get(id); if(!it) return; it=visOf(it);
+  setTab('board'); const b=$('#board').getBoundingClientRect(), r=rectOf(it);
+  view.x=b.width/2-(r.x+r.w/2)*view.k; view.y=b.height/2-(r.y+r.h/2)*view.k; applyView(); saveView();
+  sel=new Set([it.id]); selRel=null; renderAll();
+}
+
+/* =====================================================================
+   指標操作：拖曳、框選、平移、縮放、調整大小
+   ===================================================================== */
+const board=$('#board'), ptrs=new Map();
+let mode='', D=null, pinch=null, downT=null, moved=false, downPt=null, downMods={}, dragging=false, needRender=false;
+
+function findDropGroup(cx,cy,excl){
+  let best=null,ba=1e18;
+  items.forEach(g=>{ if(g.kind!=='group'||(excl&&excl.has(g.id))) return; const r=rectOf(g);
+    if(cx>=r.x&&cx<=r.x+r.w&&cy>=r.y&&cy<=r.y+r.h){ const a=r.w*r.h; if(a<ba){ba=a;best=g} } });
+  return best;
+}
+function placeEl(id){
+  const it=items.get(id), el=els.get(id); if(!it||!el) return;
+  const a=it.kind==='group'?{x:it.x,y:it.y}:abs(it); el.style.transform='translate('+a.x+'px,'+a.y+'px)';
+}
+function startMove(){
+  const idset=new Set(sel), M=[], carry=[];
+  idset.forEach(id=>{ const it=items.get(id); if(!it) return;
+    if(it.kind==='note'&&it.parent&&idset.has(it.parent)) return;
+    const a=it.kind==='group'?{x:it.x,y:it.y}:abs(it); M.push({id,ax:a.x,ay:a.y,ox:it.x,oy:it.y,kind:it.kind}); });
+  const mg=new Set(M.filter(m=>m.kind==='group').map(m=>m.id));
+  items.forEach((n,id)=>{ if(n.kind==='note'&&n.parent&&mg.has(n.parent)) carry.push(id) });
+  D.M=M; D.carry=carry; D.mg=mg; D.dx=0; D.dy=0; dragging=true;
+}
+function applyDrag(dx,dy){
+  D.M.forEach(m=>{ const it=items.get(m.id); if(!it) return;
+    if(it.kind==='group'){ it.x=m.ax+dx; it.y=m.ay+dy; }
+    else{ const p=it.parent&&items.get(it.parent); it.x=m.ax+dx-(p?p.x:0); it.y=m.ay+dy-(p?p.y:0); }
+    placeEl(m.id); });
+  D.carry.forEach(placeEl);
+  const targets=new Set();
+  D.M.forEach(m=>{ const it=items.get(m.id); if(it&&it.kind==='note'){ const a=abs(it), g=findDropGroup(a.x+it.w/2,a.y+hOf(it.id)/2,D.mg); if(g) targets.add(g.id) } });
+  els.forEach((el,id)=>{ const it=items.get(id); if(it&&it.kind==='group') el.classList.toggle('drop',targets.has(id)) });
+  drawLinksSoon();
+}
+function restoreDrag(){ D.M.forEach(m=>{ const it=items.get(m.id); if(it){it.x=m.ox;it.y=m.oy} }); }
+function commitMove(dx,dy){
+  restoreDrag(); const joined=[], left=[];
+  tx('移動',()=>{
+    D.M.forEach(m=>{ const it=items.get(m.id); if(!it) return; touch('item',m.id);
+      if(it.kind==='group'){ it.x=Math.round(m.ax+dx); it.y=Math.round(m.ay+dy); return }
+      const nx=m.ax+dx, ny=m.ay+dy, p0=it.parent; it.z=++zTop; it.parent=null; it.x=nx; it.y=ny;
+      const g=findDropGroup(nx+it.w/2,ny+hOf(it.id)/2,D.mg);
+      if(g) setParent(it,g.id); else { it.x=Math.round(nx); it.y=Math.round(ny); }
+      const p1=g?g.id:null; if(p1!==p0){ if(p1) joined.push(g); else left.push(items.get(p0)) } });
+  });
+  if(joined.length) toast(joined.length===1?'已加入「'+titleOf(joined[0])+'」':'已加入群組',{action:'復原',fn:undo});
+  else if(left.length) toast(left[0]?'已移出「'+titleOf(left[0])+'」':'已移出群組',{action:'復原',fn:undo});
+  sel=new Set([...sel].filter(id=>{const i=items.get(id);return i&&!isHidden(i)})); renderAll();
+}
+function boardRect(){return board.getBoundingClientRect()}
+function toWorld(cx,cy){const r=boardRect();return {x:(cx-r.left-view.x)/view.k,y:(cy-r.top-view.y)/view.k}}
+
+board.addEventListener('pointerdown',e=>{
+  if(e.target.closest('.ui,#hint')) return; if(e.button>0) return;
+  try{board.setPointerCapture(e.pointerId)}catch(_){}
+  ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(ptrs.size===1){
+    downT=e.target; moved=false; downPt={x:e.clientX,y:e.clientY}; downMods={multi:e.shiftKey||e.ctrlKey||e.metaKey||multiMode,shift:e.shiftKey};
+    const itEl=e.target.closest('[data-id]'), rsEl=e.target.closest('.rs');
+    if(itEl&&rsEl){ const id=itEl.dataset.id,it=items.get(id); mode='resize'; D={id,w0:it.w,h0:it.h}; }
+    else if(itEl){ mode='drag'; D={id:itEl.dataset.id}; }
+    else if(e.shiftKey||multiMode){ mode='marq'; D={base:new Set(downMods.multi&&(e.shiftKey||multiMode)?sel:[])}; }
+    else{ mode='pan'; D={vx:view.x,vy:view.y}; }
+  }else if(ptrs.size===2){
+    if(mode==='drag'&&D&&D.M){ restoreDrag(); dragging=false; renderBoard(); }
+    if(mode==='marq') $('#marq').style.display='none';
+    const a=[...ptrs.values()], r=boardRect();
+    mode='pinch'; moved=true; D=null;
+    pinch={d:Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y)||1,k:view.k,vx:view.x,vy:view.y,cx:(a[0].x+a[1].x)/2-r.left,cy:(a[0].y+a[1].y)/2-r.top};
+  }
+});
+board.addEventListener('pointermove',e=>{
+  const p=ptrs.get(e.pointerId); if(!p) return; p.x=e.clientX; p.y=e.clientY;
+  if(mode==='pinch'&&ptrs.size>=2){
+    const a=[...ptrs.values()], r=boardRect(), d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y)||1;
+    const nk=Math.max(.2,Math.min(2.5,pinch.k*d/pinch.d)), wx=(pinch.cx-pinch.vx)/pinch.k, wy=(pinch.cy-pinch.vy)/pinch.k;
+    const cx=(a[0].x+a[1].x)/2-r.left, cy=(a[0].y+a[1].y)/2-r.top;
+    view.k=nk; view.x=cx-wx*nk; view.y=cy-wy*nk; applyView(); return;
+  }
+  if(ptrs.size!==1||!downPt||!mode) return;
+  const dxs=e.clientX-downPt.x, dys=e.clientY-downPt.y;
+  if(!moved&&Math.hypot(dxs,dys)>5){
+    moved=true;
+    if(mode==='drag'){
+      if(!sel.has(D.id)){ if(downMods.multi) sel.add(D.id); else sel=new Set([D.id]); selRel=null; renderBoard(); updateSel(); }
+      startMove();
+    }else if(mode==='resize'){ dragging=true; }
+  }
+  if(!moved) return;
+  if(mode==='drag'){ D.dx=dxs/view.k; D.dy=dys/view.k; applyDrag(D.dx,D.dy); }
+  else if(mode==='resize'){
+    const it=items.get(D.id); it.w=Math.max(110,Math.min(900,Math.round(D.w0+dxs/view.k)));
+    if(it.kind==='group') it.h=Math.max(90,Math.round(D.h0+dys/view.k));
+    paintDirty(D.id); drawLinksSoon();
+  }
+  else if(mode==='marq'){
+    const r=boardRect(), x0=Math.min(downPt.x,e.clientX)-r.left, y0=Math.min(downPt.y,e.clientY)-r.top, x1=Math.max(downPt.x,e.clientX)-r.left, y1=Math.max(downPt.y,e.clientY)-r.top;
+    const m=$('#marq'); m.style.display='block'; m.style.left=x0+'px'; m.style.top=y0+'px'; m.style.width=(x1-x0)+'px'; m.style.height=(y1-y0)+'px';
+    const a=toWorld(downPt.x,downPt.y), b=toWorld(e.clientX,e.clientY);
+    const wx0=Math.min(a.x,b.x), wy0=Math.min(a.y,b.y), wx1=Math.max(a.x,b.x), wy1=Math.max(a.y,b.y);
+    const ns=new Set(D.base);
+    items.forEach((it,id)=>{ if(isHidden(it)) return; const rc=rectOf(it);
+      const hit=it.kind==='group'?(rc.x>=wx0&&rc.y>=wy0&&rc.x+rc.w<=wx1&&rc.y+rc.h<=wy1):!(rc.x>wx1||rc.x+rc.w<wx0||rc.y>wy1||rc.y+rc.h<wy0);
+      if(hit) ns.add(id) });
+    sel=ns; selRel=null; els.forEach((el,id)=>el.classList.toggle('sel',sel.has(id)));
+  }
+  else if(mode==='pan'){ view.x=D.vx+dxs; view.y=D.vy+dys; applyView(); }
+});
+function paintDirty(id){ const it=items.get(id), el=els.get(id); if(!it||!el) return; if(it.kind==='group') paintGroup(el,id,it); else el.style.width=it.w+'px'; }
+function endPtr(e,cancel){
+  if(!ptrs.has(e.pointerId)) return; ptrs.delete(e.pointerId);
+  if(ptrs.size>0) return;
+  const m=mode; mode='';
+  if(m==='drag'){
+    if(moved){ if(cancel){restoreDrag();renderBoard()} else commitMove(D.dx,D.dy); }
+    else if(!cancel) tapItem(D.id,downT);
+  }else if(m==='resize'){
+    const it=items.get(D.id);
+    if(moved&&it){ const w=it.w,hh=it.h; it.w=D.w0; it.h=D.h0; if(cancel) renderBoard(); else tx('調整大小',()=>{ touch('item',D.id); it.w=w; if(it.kind==='group') it.h=hh; }); }
+  }else if(m==='marq'){
+    $('#marq').style.display='none'; if(!moved&&!cancel) tapBg(downT); else { renderBoard(); updateSel(); }
+  }else if(m==='pan'){ if(!moved&&!cancel) tapBg(downT); saveView(); }
+  else if(m==='pinch') saveView();
+  dragging=false; D=null; if(needRender){needRender=false;renderAll()}
+}
+board.addEventListener('pointerup',e=>endPtr(e,false));
+board.addEventListener('pointercancel',e=>endPtr(e,true));
+board.addEventListener('wheel',e=>{
+  e.preventDefault(); const r=boardRect();
+  if(e.ctrlKey||e.metaKey) zoomAt(Math.exp(-e.deltaY*0.01),e.clientX-r.left,e.clientY-r.top);
+  else{ view.x-=e.shiftKey?e.deltaY:e.deltaX; view.y-=e.shiftKey?0:e.deltaY; applyView(); saveView(); }
+},{passive:false});
+$('#zIn').onclick=()=>{const r=boardRect();zoomAt(1.25,r.width/2,r.height/2)};
+$('#zOut').onclick=()=>{const r=boardRect();zoomAt(.8,r.width/2,r.height/2)};
+$('#zFit').onclick=fitAll;
+$('#bUndo').onclick=undo; $('#bRedo').onclick=redo; $('#bGroup').onclick=newEmptyGroup;
+$('#bMulti').onclick=()=>{ multiMode=!multiMode; $('#bMulti').classList.toggle('on',multiMode); toast(multiMode?'多選模式：點卡片加入／取消，拖曳空白處框選；兩指可平移縮放':'已關閉多選模式'); };
+
+/* ---------- 點擊 ---------- */
+function tapItem(id,target){
+  const it=items.get(id); if(!it) return;
+  const u=target&&target.closest&&target.closest('[data-url]'); if(u){ openUrl(u.dataset.url); return }
+  if(target&&target.closest&&target.closest('[data-act=toggle]')){ toggleCollapse(id); return }
+  if(linkFrom){ const from=linkFrom; setLinkFrom(null); if(from!==id) toggleRel(from,id); sel=new Set([id]); selRel=null; renderAll(); return }
+  if(downMods.multi){ if(sel.has(id)) sel.delete(id); else sel.add(id); selRel=null; }
+  else if(sel.size===1&&sel.has(id)){
+    if(target&&target.classList&&target.classList.contains('im')&&imgUrl(it.img)){ openLightbox(it.img); return }
+    openEditor(id); return;
+  }else{ sel=new Set([id]); selRel=null; }
+  renderAll();
+}
+function tapBg(t){
+  const lk=t&&t.closest&&t.closest('[data-link]');
+  if(lk){ const rid=lk.getAttribute('data-link'); if(selRel===rid&&!downMods.multi){ editRelLabel(rid); return } selRel=rid; sel=new Set(); }
+  else{ if(!downMods.multi||(!multiMode&&!downMods.shift)){ sel=new Set(); selRel=null; } if(linkFrom) setLinkFrom(null); }
+  renderAll();
+}
+function editRelLabel(rid){
+  const r=rels.get(rid); if(!r) return;
+  dialog({title:'關聯標籤',value:r.label,placeholder:'例如：依賴、參考、同一件事',max:30,onOk:v=>tx('關聯標籤',()=>{ touch('rel',rid); r.label=v; })});
+}
+
+/* =====================================================================
+   選取工具列（依選取內容變化）
+   ===================================================================== */
+function updateSel(){
+  const bar=$('#sel'); bar.textContent=''; document.body.classList.remove('hasSel');
+  $('#bUndo').disabled=!undoS.length; $('#bRedo').disabled=!redoS.length;
+  if(tab!=='board'){ bar.style.display='none'; return }
+  const b=(t,fn,cls,title)=>bar.append(h('button',{class:cls||'',text:t,title:title||'',onclick:fn}));
+  if(selRel){
+    const r=rels.get(selRel); if(!r){ bar.style.display='none'; return }
+    bar.style.display='flex'; document.body.classList.add('hasSel');
+    bar.append(h('span',{class:'cntl',text:'關聯'}));
+    b('✎ 標籤',()=>editRelLabel(selRel));
+    b(r.directed?'↔ 取消箭頭':'→ 加箭頭',()=>tx('關聯箭頭',()=>{touch('rel',selRel);r.directed=!r.directed}));
+    if(r.directed) b('⇄ 反向',()=>tx('關聯反向',()=>{touch('rel',selRel);const t=r.a;r.a=r.b;r.b=t}));
+    b('🗑 刪除關聯',()=>{ const id=selRel; tx('刪除關聯',()=>del('rel',id)); selRel=null; renderAll(); toast('已刪除關聯',{action:'復原',fn:undo}); },'danger');
+    return;
+  }
+  const arr=[...sel].map(id=>items.get(id)).filter(Boolean);
+  if(!arr.length){ bar.style.display='none'; return }
+  bar.style.display='flex'; document.body.classList.add('hasSel');
+  const ids=arr.map(i=>i.id), notes=arr.filter(i=>i.kind==='note'), groups=arr.filter(i=>i.kind==='group');
+  if(arr.length===1){
+    const it=arr[0];
+    if(it.kind==='group'){
+      b('✎ 命名',()=>openEditor(it.id));
+      b('🔗 關聯',()=>startLink(it.id));
+      b(it.collapsed?'▸ 展開':'▾ 收合',()=>toggleCollapse(it.id));
+      if(!it.collapsed) b('⤢ 貼合內容',()=>fitGroup(it.id));
+      b('🎨 換色',()=>cycleColor(ids));
+      b('⊟ 解散群組',()=>ungroup(it.id),'','解散群組：便條保留，只移除外框');
+      b('🗑 刪除（含內容）',()=>deleteItems(ids),'danger');
+    }else{
+      b('✎ 編輯',()=>openEditor(it.id));
+      b('🔗 關聯',()=>startLink(it.id));
+      b('🌐 網址',()=>openEditor(it.id,'url'));
+      b('🎨 換色',()=>cycleColor(ids));
+      b(it.done?'↩ 未完成':'✓ 完成',()=>tx('完成',()=>upd(it.id,{done:!it.done})));
+      if(it.parent) b('⤴ 移出群組',()=>leaveGroup(ids));
+      b('🗑 刪除',()=>deleteItems(ids),'danger');
+    }
+  }else{
+    bar.append(h('span',{class:'cntl',text:'已選 '+arr.length+' 項'}));
+    if(notes.length>=2) b('▢ 群組',groupSelected,'','把選取的便條放進同一個群組（G）');
+    if(arr.length===2) b('🔗 關聯這兩項',()=>{ toggleRel(arr[0].id,arr[1].id); renderAll() });
+    if(notes.some(n=>n.parent)) b('⤴ 移出群組',()=>leaveGroup(ids));
+    if(notes.length) b('✓ 完成',()=>{ const all=notes.every(n=>n.done); tx('完成',()=>notes.forEach(n=>upd(n.id,{done:!all}))) });
+    b('🎨 換色',()=>cycleColor(ids));
+    b('🗑 刪除',()=>deleteItems(ids),'danger');
+    b('✕ 取消選取',()=>{sel=new Set();renderAll()});
+  }
+}
+function cycleColor(ids){ const f=items.get(ids[0]); const nc=((f.color||0)+1)%6; tx('換色',()=>ids.forEach(id=>upd(id,{color:nc}))); }
+function startLink(id){ setLinkFrom(id); renderAll(); }
+
+/* =====================================================================
+   編輯視窗
+   ===================================================================== */
+const SW_COL=['#e8c94a','#e89a84','#82b878','#7aa6d0','#a98ac9','#d9d4c6'];
+let edPending=null, edT=null;
+function flushEd(){ clearTimeout(edT); const id=edId; if(edPending!=null&&id&&items.has(id)){ const v=edPending; edPending=null; if(items.get(id).text!==v) tx('編輯文字',()=>upd(id,{text:v}),{key:'ed:'+id}); } edPending=null; }
+function openEditor(id,focus){
+  const it=items.get(id); if(!it) return; flushEd(); edId=id;
+  const isG=it.kind==='group', sh=$('#sheet'), sc=sh.scrollTop; sh.textContent='';
+  const ta=h('textarea',{id:'edText','aria-label':isG?'群組名稱':'內容',placeholder:isG?'群組名稱':'內容（Ctrl+Enter 完成）',maxlength:isG?60:4000}); ta.value=it.text||'';
+  ta.addEventListener('input',()=>{ edPending=ta.value; clearTimeout(edT); edT=setTimeout(flushEd,450); });
+  ta.addEventListener('keydown',e=>{ if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();closeEditor()} });
+  if(isG) ta.style.minHeight='56px';
+  A(sh,ta);
+  const rebuild=()=>openEditor(id);
+  const keyed=(label,fn)=>tx(label,fn,{key:'ed:'+id});
+  if(!isG){
+    // 網址
+    const ul=h('div',{class:'ulist'});
+    (it.urls||[]).forEach((u,i)=>ul.append(h('div',{class:'it'},h('a',{href:u,target:'_blank',rel:'noopener noreferrer',title:u,text:'🔗 '+domainOf(u)+'  '+u.replace(/^https?:\/\/(www\.)?[^/]+/,'').slice(0,40)}),
+      h('button',{'aria-label':'移除網址',text:'✕',onclick:()=>{ tx('移除網址',()=>upd(id,{urls:it.urls.filter((_,j)=>j!==i)})); rebuild(); }}))));
+    const ui=h('input',{type:'url',id:'edUrl',placeholder:'貼上網址，Enter 加入',inputmode:'url','aria-label':'新增網址'});
+    const addU=()=>{ const n=normUrl(ui.value); if(!ui.value.trim()) return; if(!n){ toast('這不是有效的網址'); return } if((it.urls||[]).indexOf(n)>=0){ toast('這個網址已經加過了'); return }
+      flushEd(); tx('加入網址',()=>upd(id,{urls:[...(it.urls||[]),n]})); rebuild(); setTimeout(()=>{const e=$('#edUrl'); if(e) e.focus()},30); };
+    ui.addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();addU()} });
+    A(sh,h('div',{class:'fr'},h('label',{text:'網址'}),ui,h('button',{class:'btn',text:'加入',onclick:addU})),(it.urls&&it.urls.length)?h('div',{class:'fr'},ul):null);
+    // 日期
+    const p=(it.due||'').split('T');
+    const dI=h('input',{type:'date',id:'edDate','aria-label':'日期',value:p[0]||''}), tI=h('input',{type:'time',id:'edTime','aria-label':'時間',value:p[1]||''});
+    const setDue=()=>{ const d=dI.value,t=tI.value; if(!d) tI.value=''; keyed('設定日期',()=>upd(id,{due:d?(t?d+'T'+t:d):''})); };
+    dI.onchange=setDue; tI.onchange=setDue;
+    A(sh,h('div',{class:'fr'},h('label',{text:'日期'}),dI,tI,h('button',{class:'btn',text:'清除',onclick:()=>{dI.value='';tI.value='';setDue()}})));
+    const rs=h('select',{id:'edRemind','aria-label':'提醒'});
+    [['-1','不提醒'],['0','準時（只有日期＝當天 9:00）'],['10','10 分鐘前'],['60','1 小時前'],['1440','1 天前']].forEach(([v,t])=>rs.append(h('option',{value:v,text:t})));
+    rs.value=String(it.remind==null?0:it.remind); rs.onchange=()=>keyed('設定提醒',()=>upd(id,{remind:+rs.value}));
+    A(sh,h('div',{class:'fr'},h('label',{text:'提醒'}),rs));
+    // 群組
+    const groups=[...items.values()].filter(g=>g.kind==='group');
+    if(groups.length){
+      const gs=h('select',{id:'edGroup','aria-label':'所在群組'},h('option',{value:'',text:'（不在任何群組）'}));
+      groups.forEach(g=>gs.append(h('option',{value:g.id,text:titleOf(g)})));
+      gs.value=it.parent||''; gs.onchange=()=>{ flushEd(); const n=items.get(id); tx(gs.value?'加入群組':'移出群組',()=>{ if(gs.value) placeInGroup(n,gs.value); else setParent(n,null) }); rebuild(); };
+      A(sh,h('div',{class:'fr'},h('label',{text:'群組'}),gs));
+    }
+  }else{
+    const col=h('input',{type:'checkbox',id:'edCol'}); col.checked=!!it.collapsed; col.onchange=()=>keyed('收合群組',()=>upd(id,{collapsed:col.checked}));
+    A(sh,h('div',{class:'fr'},h('label',{text:'收合'}),h('label',{style:'display:flex;gap:6px;align-items:center;color:var(--ink)'},col,'收合成一條，隱藏裡面的便條')),
+      h('div',{class:'fr'},h('label',{text:'內容'}),h('span',{text:kids(id).length+' 張便條'}),h('button',{class:'btn',text:'貼合內容',onclick:()=>{flushEd();fitGroup(id)}})));
+  }
+  // 顏色
+  const swb=h('span',{style:'display:flex;gap:8px;flex-wrap:wrap'});
+  SW_COL.forEach((c,i)=>swb.append(h('button',{class:'sw'+((it.color||0)===i?' on':''),style:'background:'+c,'aria-label':'顏色 '+(i+1),onclick:()=>{ tx('換色',()=>upd(id,{color:i})); swb.querySelectorAll('.sw').forEach((s,j)=>s.classList.toggle('on',j===i)); }})));
+  A(sh,h('div',{class:'fr'},h('label',{text:'顏色'}),swb));
+  // 關聯
+  const rl=h('div',{class:'rlist'}); let rc=0;
+  rels.forEach((r,rid)=>{ if(r.a!==id&&r.b!==id) return; rc++; const oid=r.a===id?r.b:r.a, o=items.get(oid); if(!o) return;
+    const arrow=r.directed?(r.a===id?'→ ':'← '):'↔ ';
+    rl.append(h('div',{class:'it'},h('span',{text:arrow+titleOf(o).slice(0,28)+(r.label?'（'+r.label+'）':'')}),
+      h('button',{'aria-label':'跳到這個項目',title:'跳到',text:'↗',onclick:()=>{closeEditor();focusItem(oid)}}),
+      h('button',{'aria-label':'移除關聯',title:'移除關聯',text:'✕',onclick:()=>{ tx('取消關聯',()=>del('rel',rid)); rebuild(); }}))); });
+  A(sh,h('div',{class:'fr'},h('label',{text:'關聯'}),h('button',{class:'btn',text:'＋ 新增關聯',onclick:()=>{ closeEditor(); sel=new Set([id]); startLink(id); }})), rc?h('div',{class:'fr'},rl):null);
+  // 圖片
+  if(!isG&&it.img){
+    const im=h('img',{id:'edImg',alt:''}); const u=imgUrl(it.img); if(u) im.src=u; im.style.display='block';
+    A(sh,im,h('div',{class:'fr'},h('button',{class:'btn',text:'移除圖片',onclick:()=>{ tx('移除圖片',()=>upd(id,{img:''})); rebuild(); }})));
+  }
+  // 底部
+  const act=h('div',{class:'fr',style:'justify-content:space-between;margin-top:16px'});
+  const left=h('span',{style:'display:flex;gap:8px;flex-wrap:wrap'});
+  if(isG){ left.append(h('button',{class:'btn',text:'解散群組',onclick:()=>{closeEditor();ungroup(id)}}),h('button',{class:'btn danger',text:'刪除（含內容）',onclick:()=>{closeEditor();deleteItems([id])}})); }
+  else left.append(h('button',{class:'btn danger',text:'刪除',onclick:()=>{closeEditor();deleteItems([id])}}));
+  act.append(left,h('button',{class:'btn pri',text:'完成',onclick:closeEditor})); A(sh,act);
+  $('#modal').classList.add('on'); sh.scrollTop=sc;
+  if(focus==='url'){ setTimeout(()=>{const e=$('#edUrl'); if(e) e.focus()},40); }
+  else if(!('ontouchstart' in window)&&!sc) setTimeout(()=>{ta.focus(); if(isG) ta.select()},40);
+}
+function closeEditor(){ flushEd(); $('#modal').classList.remove('on'); edId=null; renderAll(); }
+$('#modal').addEventListener('pointerdown',e=>{ if(e.target.id==='modal') closeEditor() });
+function openLightbox(path){ const u=imgUrl(path); if(!u) return; $('#lbImg').src=u; $('#lb').classList.add('on') }
+$('#lb').onclick=()=>$('#lb').classList.remove('on');
+
+/* =====================================================================
+   清單與提醒
+   ===================================================================== */
+function urlChips(c){ return (c.urls&&c.urls.length)?h('div',{class:'urls'},c.urls.map(u=>h('span',{class:'u',title:u,text:'🔗 '+domainOf(u),onclick:ev=>{ev.stopPropagation();openUrl(u)}}))):null }
+function rowEl(id,c,inGroup){
+  const k=cd(c), src=imgUrl(c.img), colors=SW_COL;
+  const body=h('div',{class:'body',onclick:()=>openEditor(id)},h('div',{class:'t',text:titleOf(c)===(c.text||'').split('\n')[0].trim()||!c.text?(c.text||titleOf(c)):c.text}),urlChips(c),
+    k?h('div',{class:'due','data-s':k.state,text:'📅 '+fmtDue(c)+' · '+k.text}):null);
+  const acts=h('div',{class:'acts'},
+    h('button',{title:c.done?'取消完成':'完成','aria-label':c.done?'取消完成':'完成',text:c.done?'↩':'✓',onclick:()=>tx('完成',()=>upd(id,{done:!c.done}))}),
+    h('button',{title:'在白板上顯示','aria-label':'在白板上顯示',text:'📍',onclick:()=>focusItem(id)}));
+  return h('div',{class:'row'+(c.done?' done':'')+(inGroup?' in':''),'data-id':id},h('div',{class:'bar',style:'background:'+colors[c.color||0]}),
+    (c.img&&src)?h('img',{class:'thumb',src,alt:''}):null,body,acts);
+}
+function renderList(){
+  const box=$('#listBox'); box.textContent='';
+  const q=$('#q').value.trim().toLowerCase();
+  const test=c=>{ if(filter==='todo'&&!(c.due&&!c.done)) return false; if(filter==='done'&&!c.done) return false;
+    if(q&&((c.text||'')+' '+(c.urls||[]).join(' ')).toLowerCase().indexOf(q)<0) return false; return true };
+  const notes=[...items.values()].filter(i=>i.kind==='note'), groups=[...items.values()].filter(i=>i.kind==='group').sort((a,b)=>a.created-b.created);
+  const searching=!!q||filter!=='all', sortFn=(a,b)=>((a.done?1:0)-(b.done?1:0))||((b.created||0)-(a.created||0)); let shown=0;
+  groups.forEach(g=>{ const ms=notes.filter(n=>n.parent===g.id&&test(n)).sort(sortFn); if(searching&&!ms.length) return; shown++;
+    box.append(h('div',{class:'gh'},h('span',{text:'▢ '+titleOf(g)}),h('small',{text:ms.length+' 項'}),h('button',{class:'chipb',text:'📍 在白板',onclick:()=>focusItem(g.id)})));
+    ms.forEach(n=>box.append(rowEl(n.id,n,true))); });
+  const rest=notes.filter(n=>!n.parent&&test(n)).sort(sortFn);
+  if(rest.length){ if(groups.length&&shown) box.append(h('div',{class:'gh'},h('span',{text:'未分組'}))); rest.forEach(n=>box.append(rowEl(n.id,n,false))); shown+=rest.length; }
+  if(!shown) box.append(h('div',{class:'none',text:searching?'找不到符合的內容':'還沒有內容\n在下方輸入就能開始'}));
+}
+function urgentList(){ const out=[]; items.forEach((c,id)=>{ if(c.kind==='note'&&c.due&&!c.done){const k=cd(c); if(k&&k.urgent) out.push([id,c])} }); return out; }
+function dueMs(c){const p=c.due.split('T');return new Date(p[0]+'T'+(p[1]||'23:59')).getTime()}
+function renderRem(){
+  const box=$('#remBox'); box.textContent='';
+  const dated=[...items.entries()].filter(([id,c])=>c.kind==='note'&&c.due&&!c.done).sort((a,b)=>dueMs(a[1])-dueMs(b[1]));
+  const over=[],today=[],next=[];
+  dated.forEach(e=>{const k=cd(e[1]); if(k.state==='over')over.push(e); else if(k.urgent)today.push(e); else next.push(e)});
+  const sect=(t,a)=>{ if(!a.length)return; box.append(h('div',{class:'sect',text:t+'（'+a.length+'）'})); a.forEach(([id,c])=>box.append(rowEl(id,c,false))) };
+  sect('已逾期',over); sect('今天／即將到',today); sect('接下來',next);
+  if(!dated.length) box.append(h('div',{class:'none',text:'還沒有設定日期的項目。\n輸入「明天 下午3點 交報告」或按 📅 就會出現在這裡。'}));
+  const done=[...items.entries()].filter(([id,c])=>c.kind==='note'&&c.due&&c.done);
+  if(done.length){ box.append(h('div',{class:'sect',text:'已完成的日期項目（'+done.length+'）'})); done.slice(0,10).forEach(([id,c])=>box.append(rowEl(id,c,false))) }
+  const nh=$('#notiHint'); nh.textContent='';
+  nh.append(h('div',{text:'提醒會在「這個頁面開著」時跳出（含分頁標題閃動）。頁面關閉後不會主動通知。'}));
+  if('Notification' in window&&Notification.permission==='default') nh.append(h('button',{class:'btn',text:'允許系統通知',onclick:async()=>{try{await Notification.requestPermission()}catch(e){} renderRem()}}));
+  else if('Notification' in window&&Notification.permission==='granted') nh.append(h('div',{text:'系統通知：已允許'}));
+}
+function renderBanner(){
+  const u=urgentList(), b=$('#banner'), bd=$('#badge');
+  if(u.length){ const o=u.filter(([id,c])=>cd(c).state==='over').length;
+    b.style.display='block'; b.textContent='⏰ '+(o?o+' 項已逾期':'')+(o&&u.length-o?'，':'')+(u.length-o?(u.length-o)+' 項今天要處理':'')+'　點此查看';
+    bd.style.display='block'; bd.textContent=u.length; document.title='('+u.length+') 隨手板';
+  }else{ b.style.display='none'; bd.style.display='none'; document.title='隨手板'; }
+}
+$('#banner').onclick=()=>setTab('rem');
+function renderAll(){
+  renderBoard(); if(tab==='list')renderList(); if(tab==='rem')renderRem(); renderBanner(); updateSel(); setStatus();
+  if(edId&&!items.has(edId)){ $('#modal').classList.remove('on'); edId=null; }
+}
+function setTab(t){
+  tab=t; document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));
+  $('#vBoard').classList.toggle('on',t==='board'); $('#vList').classList.toggle('on',t==='list'); $('#vRem').classList.toggle('on',t==='rem'); renderAll();
+}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
+document.querySelectorAll('.chipb[data-f]').forEach(b=>b.onclick=()=>{filter=b.dataset.f;document.querySelectorAll('.chipb[data-f]').forEach(x=>x.classList.toggle('on',x===b));renderList()});
+$('#q').oninput=renderList;
+
+/* =====================================================================
+   快速輸入
+   ===================================================================== */
+let capManual='', capNoParse=false;
+const capIn=$('#capIn');
+function capState(){
+  const raw=capIn.value; const urls=[]; let t=raw.replace(URL_RE,m=>{ const n=normUrl(m.replace(/[.,;，。；]+$/,'')); if(n&&urls.indexOf(n)<0) urls.push(n); return ' ' });
+  t=t.replace(/\s+/g,' ').trim();
+  if(capManual) return {text:t,due:capManual,urls};
+  if(capNoParse||!t) return {text:t,due:'',urls};
+  const p=parseQuick(t); return {text:p.text,due:p.due,urls};
+}
+function paintChip(){
+  const st=capState(), chip=$('#chip'); chip.textContent='';
+  if(st.due||st.urls.length){
+    chip.style.display='flex';
+    if(st.due) chip.append(h('span',{text:'📅 '+fmtDue({due:st.due})},h('b',{text:'✕',title:'不要設日期',onclick:()=>{ if(capManual)capManual=''; else capNoParse=true; paintChip() }})));
+    st.urls.forEach(u=>chip.append(h('span',{class:'url',text:'🔗 '+domainOf(u)})));
+  }else chip.style.display='none';
+}
+capIn.addEventListener('input',()=>{capIn.style.height='auto';capIn.style.height=Math.min(capIn.scrollHeight,120)+'px';paintChip()});
+capIn.addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();submitCap()} });
+$('#capAdd').onclick=submitCap;
+function submitCap(){
+  const st=capState(); if(!st.text&&!st.urls.length){ capIn.focus(); return }
+  addNote({text:st.text,due:st.due,urls:st.urls,remind:0},'新增');
+  capIn.value='';capIn.style.height='auto';capManual='';capNoParse=false;paintChip();
+  if(tab!=='board') toast('已記下'+(st.due?'（'+fmtDue({due:st.due})+'）':'')); capIn.focus();
+}
+$('#btnDate').onclick=()=>{ const pop=$('#datePop'); const on=pop.classList.toggle('on'); if(on){const p=(capState().due||'').split('T'); $('#dpDate').value=p[0]||ymd(new Date()); $('#dpTime').value=p[1]||''} };
+$('#dpOk').onclick=()=>{const d=$('#dpDate').value,t=$('#dpTime').value; capManual=d?(t?d+'T'+t:d):''; $('#datePop').classList.remove('on'); paintChip()};
+$('#dpClear').onclick=()=>{capManual='';capNoParse=true;$('#datePop').classList.remove('on');paintChip()};
+
+/* ---------- 圖片 ---------- */
+function loadBitmap(file){ return new Promise((res,rej)=>{const u=URL.createObjectURL(file),im=new Image();im.onload=()=>res({img:im,url:u});im.onerror=()=>{URL.revokeObjectURL(u);rej()};im.src=u}) }
+const canvasBlob=(cv,type,q)=>new Promise(r=>cv.toBlob(r,type,q));
+async function addImageFile(file){
+  try{
+    const {img,url}=await loadBitmap(file);
+    const draw=max=>{const s=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight));const cv=document.createElement('canvas');
+      cv.width=Math.max(1,Math.round(img.naturalWidth*s));cv.height=Math.max(1,Math.round(img.naturalHeight*s));cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);return cv};
+    let blob;
+    if(B&&B.mode!=='local'){ blob=(file.size<900000&&/png|jpeg|webp/.test(file.type)&&Math.max(img.naturalWidth,img.naturalHeight)<=2000)?file:await canvasBlob(draw(1800),'image/jpeg',.88); }
+    else{ let max=1000,q=.72,b=null; for(let i=0;i<6;i++){ b=await canvasBlob(draw(max),'image/jpeg',q); if(b.size<170000)break; max=Math.round(max*.8);q=Math.max(.4,q-.06) } blob=b; }
+    URL.revokeObjectURL(url);
+    toast('上傳圖片中…',{ms:2000});
+    const path=await B.putImage(blob);
+    addNote({img:path,w:240,text:''},'加入圖片'); toast('已加入圖片');
+  }catch(e){ console.warn(e); toast('圖片加入失敗：'+((e&&e.message)||'檔案無法讀取')) }
+}
+$('#btnImg').onclick=()=>$('#file').click();
+$('#file').onchange=e=>{[...e.target.files].forEach(addImageFile);e.target.value=''};
+document.addEventListener('paste',e=>{
+  const files=[...(e.clipboardData?e.clipboardData.files:[])].filter(f=>f.type.indexOf('image/')===0);
+  if(files.length){e.preventDefault();files.forEach(addImageFile)}
+});
+['dragenter','dragover'].forEach(n=>document.addEventListener(n,e=>{ if(e.dataTransfer&&[...e.dataTransfer.types].indexOf('Files')>=0){e.preventDefault();$('#drop').classList.add('on')} }));
+['dragleave','drop'].forEach(n=>document.addEventListener(n,e=>{ if(n==='drop'||e.relatedTarget===null)$('#drop').classList.remove('on') }));
+document.addEventListener('drop',e=>{ const fs=[...(e.dataTransfer?e.dataTransfer.files:[])].filter(f=>f.type.indexOf('image/')===0); if(fs.length){e.preventDefault();fs.forEach(addImageFile)} });
+
+/* =====================================================================
+   鍵盤
+   ===================================================================== */
+function anyModal(){ return $('#modal').classList.contains('on')||$('#dlg').classList.contains('on')||$('#auth').classList.contains('on')||$('#lb').classList.contains('on') }
+document.addEventListener('keydown',e=>{
+  const tag=(e.target.tagName||'').toLowerCase(), typing=tag==='input'||tag==='textarea'||tag==='select', mod=e.ctrlKey||e.metaKey, k=(e.key||'').toLowerCase();
+  if(e.key==='Escape'){
+    if($('#lb').classList.contains('on')){$('#lb').classList.remove('on');return}
+    if($('#dlg').classList.contains('on')){$('#dlg').classList.remove('on');return}
+    if(edId){closeEditor();return}
+    $('#menu').classList.remove('on'); $('#datePop').classList.remove('on');
+    if(linkFrom) setLinkFrom(null); if(multiMode){multiMode=false;$('#bMulti').classList.remove('on')}
+    sel=new Set(); selRel=null; renderAll(); return;
+  }
+  if(typing||anyModal()) return;
+  if(mod&&k==='z'){ e.preventDefault(); e.shiftKey?redo():undo(); return }
+  if(mod&&k==='y'){ e.preventDefault(); redo(); return }
+  if(tab!=='board') { if(e.key==='/'){e.preventDefault();capIn.focus()} return }
+  if(mod&&k==='a'){ e.preventDefault(); sel=new Set([...items.values()].filter(i=>!isHidden(i)).map(i=>i.id)); selRel=null; renderAll(); return }
+  if(e.key==='Delete'||e.key==='Backspace'){
+    if(sel.size){ e.preventDefault(); deleteItems([...sel]) }
+    else if(selRel){ e.preventDefault(); const id=selRel; tx('刪除關聯',()=>del('rel',id)); selRel=null; renderAll(); toast('已刪除關聯',{action:'復原',fn:undo}) }
+    return;
+  }
+  if(mod) return;
+  if(k==='g'){ e.preventDefault(); if(e.shiftKey){ const g=[...sel].map(i=>items.get(i)).find(i=>i&&i.kind==='group'); if(g) ungroup(g.id) } else groupSelected(); return }
+  if(k==='l'&&sel.size===1){ e.preventDefault(); startLink([...sel][0]); return }
+  if(e.key==='/'||k==='n'){ e.preventDefault(); capIn.focus(); return }
+  if(e.key==='?'){ showHelp(); return }
+});
+
+/* =====================================================================
+   提醒（頁面開著時）
+   ===================================================================== */
+function firedMap(){try{return JSON.parse(LS.get('sh.fired')||'{}')}catch(e){return {}}}
+function tick(){
+  const now=new Date(), fm=firedMap(); let changed=false;
+  items.forEach((c,id)=>{ if(c.kind!=='note') return; const at=remindAt(c); if(!at||at>now) return;
+    const key=id+'|'+c.due+'|'+c.remind; if(fm[key]) return; fm[key]=Date.now(); changed=true; if(now-at<6*3600e3) fireReminder(c); });
+  if(changed){ const keep={}; Object.keys(fm).forEach(k=>{ if(Date.now()-fm[k]<60*864e5)keep[k]=fm[k] }); LS.set('sh.fired',JSON.stringify(keep)); }
+  if(!dragging&&!edId&&!$('#dlg').classList.contains('on')) renderAll(); else renderBanner();
+}
+function fireReminder(c){
+  const label=titleOf(c).slice(0,40);
+  toast('⏰ '+label+'　'+fmtDue(c),{sticky:true});
+  try{ if('Notification' in window&&Notification.permission==='granted') new Notification('隨手板提醒',{body:label+'　'+fmtDue(c)}) }catch(e){}
+  try{ if(navigator.vibrate) navigator.vibrate([200,100,200]) }catch(e){}
+  let n=0; const base='隨手板'; const iv=setInterval(()=>{document.title=(n++%2?base:'⏰ 提醒！'); if(n>20||(!document.hidden&&n>4)){clearInterval(iv);renderBanner()}},800);
+}
+setInterval(tick,20000);
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ tick(); resync(false); flushSoon(100) } });
+window.addEventListener('online',()=>{ flushSoon(100); resync(true) });
+window.addEventListener('resize',()=>drawLinks());
+window.addEventListener('beforeunload',()=>{ flushEd(); saveCache() });
+
+/* =====================================================================
+   選單、說明、登入
+   ===================================================================== */
+function showHelp(){
+  const rows=[['Enter','記下一則（輸入框）'],['Shift+點選','多選；Shift+拖曳空白處＝框選'],['G','把選取的便條群組'],['Shift+G','解散選取的群組'],['L','為選取的項目建立關聯'],
+    ['Delete','刪除選取（可復原）'],['Ctrl+Z / Ctrl+Shift+Z','復原／重做'],['Ctrl+A','全選'],['/ 或 N','跳到輸入框'],['Esc','取消選取、關閉視窗'],['Ctrl+滾輪／雙指','縮放白板']];
+  const g=h('div',{class:'keys'}); rows.forEach(([k,d])=>{ g.append(h('span',{},h('kbd',{text:k})),h('span',{text:d})) });
+  dialog({title:'快捷鍵與手勢',input:false,ok:'知道了',body:g,onOk:()=>{}});
+}
+$('#menuBtn').onclick=e=>{
+  e.stopPropagation(); const m=$('#menu'); if(m.classList.contains('on')){m.classList.remove('on');return}
+  m.textContent=''; const email=B&&B.email?B.email():'';
+  m.append(h('div',{class:'who',text:B&&B.mode==='local'?'試用模式（資料只存在這個瀏覽器）':(email?'登入帳號：'+email:'未登入')}));
+  const mb=(t,fn)=>m.append(h('button',{text:t,onclick:()=>{m.classList.remove('on');fn()}}));
+  mb('⌨ 快捷鍵與手勢',showHelp);
+  if(B&&B.mode!=='local') mb('🔄 立即同步',()=>{ resync(true); flush(); toast('同步中…') });
+  mb('💾 匯出備份（JSON）',exportJson);
+  if(B&&B.mode!=='local') mb('🚪 登出',async()=>{ await B.signOut(); });
+  m.classList.add('on');
+};
+document.addEventListener('pointerdown',e=>{ if(!e.target.closest('#menu,#menuBtn')) $('#menu').classList.remove('on'); if(!e.target.closest('#datePop,#btnDate')) $('#datePop').classList.remove('on'); });
+function exportJson(){
+  const data={exported:new Date().toISOString(),items:[...items.values()].map(toRowI),relations:[...rels.values()].map(toRowR)};
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+  a.download='suishou-backup-'+ymd(new Date())+'.json'; document.body.append(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500);
+}
+function showAuth(note){
+  const box=$('#authBox'); box.textContent=''; $('#auth').classList.add('on');
+  const em=h('input',{type:'email',id:'auEmail',placeholder:'你的 Email',autocomplete:'email',inputmode:'email','aria-label':'Email'}); em.value=LS.get('sh.email')||'';
+  const msg=h('div',{class:'hint2',text:note||'輸入 Email，我會寄一封登入信給你（不用密碼）。'});
+  const codeRow=h('div',{class:'fr',style:'display:none'}); const code=h('input',{type:'text',id:'auCode',placeholder:'信中的驗證碼',inputmode:'numeric',autocomplete:'one-time-code','aria-label':'驗證碼'});
+  const vb=h('button',{class:'btn pri',text:'驗證',onclick:async()=>{ try{ await B.verify(em.value.trim(),code.value.trim()); await startSync(); }catch(e){ msg.textContent='驗證失敗：'+(e.message||'請確認驗證碼'); } }});
+  codeRow.append(code,vb);
+  const send=h('button',{class:'btn pri',text:'寄送登入連結',onclick:async()=>{
+    const v=em.value.trim(); if(!/^\S+@\S+\.\S+$/.test(v)){ msg.textContent='請輸入有效的 Email'; return }
+    send.disabled=true; msg.textContent='寄送中…';
+    try{ await B.sendLink(v); LS.set('sh.email',v); msg.textContent='已寄出！在這台裝置點信中的連結即可登入；若是在別的程式開信（例如已安裝的 App），請改輸入信中的驗證碼。'; codeRow.style.display='flex'; setTimeout(()=>code.focus(),50); }
+    catch(e){ msg.textContent='寄送失敗：'+(e.message||'請稍後再試'); }
+    send.disabled=false; }});
+  em.addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.isComposing){e.preventDefault();send.click()} });
+  code.addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.isComposing){e.preventDefault();vb.click()} });
+  box.append(h('h2',{text:'登入隨手板'}),msg,h('div',{class:'fr'},em),h('div',{class:'fr',style:'justify-content:flex-end'},send),codeRow,
+    h('div',{class:'fr',style:'justify-content:center;margin-top:16px'},h('button',{class:'btn',text:'先試用（資料只存在這個瀏覽器）',onclick:()=>{ $('#auth').classList.remove('on'); started=false; B=makeLocal(); startSync(); }})));
+}
+
+/* =====================================================================
+   啟動
+   ===================================================================== */
+let started=false, unsub=null;
+async function startSync(){
+  const s=await B.getSession().catch(()=>null); if(!s) return;
+  const id=s.user.id; if(started&&uid===id) return;
+  started=true; uid=id; localMode=B.mode==='local'; $('#auth').classList.remove('on');
+  if(unsub){unsub();unsub=null}
+  items.clear(); rels.clear(); pend.item.clear(); pend.rel.clear(); sel=new Set(); selRel=null; undoS.length=0; redoS.length=0;
+  if(!localMode) loadCache(uid);
+  B.email=B.email||(()=>s.user.email||''); renderAll();
+  try{ const d=await B.loadAll(); mergeRemote(d); online=true; }catch(e){ console.warn(e); online=false; }
+  setStatus(); renderAll();
+  if(!localMode) unsub=B.subscribe(onRemote,()=>{ online=true; resync(true) },()=>{ online=false; setStatus() });
+  flushSoon(100); if(!localMode) offerImportLocal(); tick();
+}
+function offerImportLocal(){
+  let d=null; try{ d=JSON.parse(LS.get('sh.local')||'null') }catch(e){}
+  if(!d||!d.items||!d.items.length) return;
+  toast('偵測到「試用模式」的 '+d.items.length+' 則內容，要匯入雲端嗎？',{action:'匯入',ms:12000,fn:()=>{
+    tx('匯入試用資料',()=>{ d.items.forEach(r=>{ const it=fromRowI(r); if(it.img&&it.img.indexOf('data:')===0) it.img=''; put('item',it) }); (d.rels||[]).forEach(r=>put('rel',fromRowR(r))) });
+    LS.del('sh.local'); toast('已匯入'); }});
+}
+async function boot(){
+  const vs=LS.get('sh.view'); if(vs){ try{ const v=JSON.parse(vs); if(v&&v.k) view=v }catch(e){} }
+  applyView(); renderAll();
+  if('serviceWorker' in navigator&&location.protocol.indexOf('http')===0) navigator.serviceWorker.register('sw.js').catch(()=>{});
+  if(CFG.url&&CFG.key&&window.supabase){
+    B=makeSupabase(); setStatus();
+    B.sb.auth.onAuthStateChange((ev,s2)=>{
+      if(ev==='SIGNED_OUT'){ started=false; uid=null; if(unsub){unsub();unsub=null} items.clear(); rels.clear(); pend.item.clear(); pend.rel.clear(); LS.del('sh.cache'); renderAll(); setStatus(); showAuth('已登出。'); }
+      else if(s2&&s2.user&&(ev==='SIGNED_IN'||ev==='INITIAL_SESSION')&&(!started||uid!==s2.user.id)) setTimeout(startSync,0);
+    });
+    const s=await B.getSession().catch(()=>null);
+    if(s) await startSync(); else showAuth();
+  }else{ B=makeLocal(); await startSync(); }
+}
+boot();
+window.__sh={items,rels,get sel(){return sel},undo,redo,groupSelected,ungroup,toggleRel,tx,renderAll};  // 除錯用
+})();

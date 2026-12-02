@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#3d6b5e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="隨手板">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>隨手板</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>隨手板</h1>
+  <nav>
+    <button data-tab="board" class="on">白板</button>
+    <button data-tab="list">清單</button>
+    <button data-tab="rem">提醒<span class="badge" id="badge"></span></button>
+  </nav>
+  <button id="sync" title="同步狀態">載入中…</button>
+  <button id="menuBtn" aria-label="選單">☰</button>
+</header>
+<div id="banner"></div>
+<main>
+  <section class="view on" id="vBoard">
+    <div id="board">
+      <div id="world"><div id="groups"></div><svg id="links" xmlns="http://www.w3.org/2000/svg"></svg><div id="cards"></div></div>
+      <div id="empty">在下方輸入，按 Enter 就記下一則<br>貼上網址或截圖也可以<br>輸入「明天 14:30 開會」會自動設定日期<br>選好幾張卡片可以「群組」，點卡片可以「連線」</div>
+      <div id="marq"></div>
+      <div id="hint"><span id="hintTx"></span><button id="hintX">取消</button></div>
+      <div class="bb tl ui">
+        <button class="ibtn" id="bUndo" aria-label="復原" title="復原 (Ctrl+Z)">↶</button>
+        <button class="ibtn" id="bRedo" aria-label="重做" title="重做 (Ctrl+Shift+Z)">↷</button>
+      </div>
+      <div class="bb br ui">
+        <button class="ibtn" id="bMulti" aria-label="多選模式" title="多選模式：點卡片加入／取消，拖曳空白處框選">☑</button>
+        <button class="ibtn" id="bGroup" aria-label="新增空群組" title="新增空群組">▢</button>
+        <button class="ibtn" id="zIn" aria-label="放大">＋</button>
+        <button class="ibtn" id="zOut" aria-label="縮小">－</button>
+        <button class="ibtn" id="zFit" aria-label="全部顯示" title="全部顯示">⤢</button>
+      </div>
+    </div>
+  </section>
+  <section class="view" id="vList"><div class="scroll"><div class="wrap">
+    <div class="tools">
+      <input type="search" id="q" placeholder="搜尋…" aria-label="搜尋">
+      <button class="chipb on" data-f="all">全部</button>
+      <button class="chipb" data-f="todo">有日期</button>
+      <button class="chipb" data-f="done">已完成</button>
+    </div>
+    <div id="listBox"></div>
+  </div></div></section>
+  <section class="view" id="vRem"><div class="scroll"><div class="wrap">
+    <div id="remBox"></div>
+    <div class="hint2" id="notiHint"></div>
+  </div></div></section>
+</main>
+<div id="sel"></div>
+<footer id="cap">
+  <div id="chip"></div>
+  <div id="datePop" class="pop2">
+    <div class="fr" style="margin:0"><label>日期</label><input type="date" id="dpDate"></div>
+    <div class="fr" style="margin:0"><label>時間</label><input type="time" id="dpTime"></div>
+    <div class="fr" style="margin:0;justify-content:flex-end"><button class="btn" id="dpClear">清除</button><button class="btn pri" id="dpOk">確定</button></div>
+  </div>
+  <div id="capRow">
+    <button class="ibtn" id="btnImg" aria-label="加入圖片" title="加入圖片／截圖">🖼</button>
+    <button class="ibtn" id="btnDate" aria-label="設定日期" title="設定日期">📅</button>
+    <textarea id="capIn" rows="1" placeholder="隨手記…（Enter 送出，Shift+Enter 換行）" enterkeyhint="send"></textarea>
+    <button id="capAdd">記下</button>
+  </div>
+</footer>
+<input type="file" id="file" accept="image/*" multiple hidden>
+
+<div id="menu" class="pop2"></div>
+
+<div id="modal"><div class="sheet" id="sheet"></div></div>
+<div id="lb"><img id="lbImg" alt=""></div>
+<div id="dlg"><div class="sheet" id="dlgBox"></div></div>
+<div id="auth"><div class="sheet" id="authBox"></div></div>
+<div id="toast" role="status"></div>
+<div id="drop">放開以加入圖片</div>
+
+<script src="config.js"></script>
+<script src="vendor/supabase.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
