@@ -29,7 +29,7 @@
 <main>
   <section class="view on" id="vBoard">
     <div id="board">
-      <div id="world"><div id="groups"></div><svg id="links" xmlns="http://www.w3.org/2000/svg"></svg><div id="cards"></div><svg id="ink" xmlns="http://www.w3.org/2000/svg"></svg></div>
+      <div id="world"><div id="groups"></div><svg id="links" xmlns="http://www.w3.org/2000/svg"></svg><div id="cards"></div></div>
       <div id="empty">在下方輸入，按 Enter 就記下一則<br>貼上網址或截圖也可以<br>輸入「明天 14:30 開會」會自動設定日期<br>選好幾張卡片可以「群組」，點卡片可以「連線」</div>
       <div id="marq"></div>
       <div id="hint"><span id="hintTx"></span><button id="hintX">取消</button></div>
@@ -46,6 +46,7 @@
         <button class="ibtn" id="bRedo" aria-label="重做" title="重做 (Ctrl+Shift+Z)">↷</button>
       </div>
       <div class="bb br ui">
+        <button class="ibtn" id="bSticker" aria-label="貼紙" title="貼紙／小圖示">😀</button>
         <button class="ibtn" id="bFind" aria-label="尋找與聚焦" title="尋找（F）">🔍</button>
         <button class="ibtn" id="bPen" aria-label="畫筆" title="畫筆（P）">✏️</button>
         <button class="ibtn" id="bMulti" aria-label="多選模式" title="多選模式：點卡片加入／取消，拖曳空白處框選">☑</button>
@@ -90,6 +91,8 @@
 
 <div id="menu" class="pop2"></div>
 <div id="alignPop" class="pop2"></div>
+<div id="layerPop" class="pop2"></div>
+<div id="emojiPop" class="pop2"></div>
 
 <div id="modal"><div class="sheet" id="sheet"></div></div>
 <div id="lb"><img id="lbImg" alt=""></div>
