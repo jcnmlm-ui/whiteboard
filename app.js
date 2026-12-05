@@ -265,6 +265,7 @@ function makeSupabase(){
     async getSession(){const {data}=await sb.auth.getSession(); session=data.session; return session},
     uid(){return session&&session.user.id}, email(){return session&&session.user.email},
     async sendLink(email){ const {error}=await sb.auth.signInWithOtp({email,options:{shouldCreateUser:true,emailRedirectTo:location.origin+location.pathname}}); if(error) throw error },
+    async signInPw(email,password){ const {data,error}=await sb.auth.signInWithPassword({email,password}); if(error) throw error; session=data.session; return session },
     async verify(email,token){ const {data,error}=await sb.auth.verifyOtp({email,token,type:'email'}); if(error) throw error; session=data.session; return session },
     async signOut(){ await sb.auth.signOut(); session=null },
     async loadAll(){
@@ -1003,21 +1004,26 @@ function exportJson(){
 }
 function showAuth(note){
   const box=$('#authBox'); box.textContent=''; $('#auth').classList.add('on');
-  const em=h('input',{type:'email',id:'auEmail',placeholder:'你的 Email',autocomplete:'email',inputmode:'email','aria-label':'Email'}); em.value=LS.get('sh.email')||'';
-  const msg=h('div',{class:'hint2',text:note||'輸入 Email，我會寄一封登入信給你（不用密碼）。'});
-  const codeRow=h('div',{class:'fr',style:'display:none'}); const code=h('input',{type:'text',id:'auCode',placeholder:'信中的驗證碼',inputmode:'numeric',autocomplete:'one-time-code','aria-label':'驗證碼'});
-  const vb=h('button',{class:'btn pri',text:'驗證',onclick:async()=>{ try{ await B.verify(em.value.trim(),code.value.trim()); await startSync(); }catch(e){ msg.textContent='驗證失敗：'+(e.message||'請確認驗證碼'); } }});
-  codeRow.append(code,vb);
-  const send=h('button',{class:'btn pri',text:'寄送登入連結',onclick:async()=>{
-    const v=em.value.trim(); if(!/^\S+@\S+\.\S+$/.test(v)){ msg.textContent='請輸入有效的 Email'; return }
-    send.disabled=true; msg.textContent='寄送中…';
-    try{ await B.sendLink(v); LS.set('sh.email',v); msg.textContent='已寄出！在這台裝置點信中的連結即可登入；若是在別的程式開信（例如已安裝的 App），請改輸入信中的驗證碼。'; codeRow.style.display='flex'; setTimeout(()=>code.focus(),50); }
+  const em=h('input',{type:'email',id:'auEmail',placeholder:'Email',autocomplete:'username',inputmode:'email','aria-label':'Email'}); em.value=LS.get('sh.email')||'';
+  const pw=h('input',{type:'password',id:'auPw',placeholder:'密碼',autocomplete:'current-password','aria-label':'密碼'});
+  const msg=h('div',{class:'hint2',text:note||'輸入 Email 與密碼登入。'});
+  const ok=()=>{ const v=em.value.trim(); if(!/^\S+@\S+\.\S+$/.test(v)){ msg.textContent='請輸入有效的 Email'; return null } return v };
+  const login=h('button',{class:'btn pri',text:'登入',onclick:async()=>{
+    const v=ok(); if(!v) return; if(!pw.value){ msg.textContent='請輸入密碼'; pw.focus(); return }
+    login.disabled=true; msg.textContent='登入中…';
+    try{ await B.signInPw(v,pw.value); LS.set('sh.email',v); await startSync(); }
+    catch(e){ msg.textContent='登入失敗：'+(/Invalid login/i.test(e.message||'')?'Email 或密碼不正確':(e.message||'請稍後再試')); }
+    login.disabled=false; }});
+  const link=h('button',{class:'btn',text:'改用 Email 登入連結',onclick:async()=>{
+    const v=ok(); if(!v) return; link.disabled=true; msg.textContent='寄送中…';
+    try{ await B.sendLink(v); LS.set('sh.email',v); msg.textContent='已寄出，請點信中的連結登入。'; }
     catch(e){ msg.textContent='寄送失敗：'+(e.message||'請稍後再試'); }
-    send.disabled=false; }});
-  em.addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.isComposing){e.preventDefault();send.click()} });
-  code.addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.isComposing){e.preventDefault();vb.click()} });
-  box.append(h('h2',{text:'登入隨手板'}),msg,h('div',{class:'fr'},em),h('div',{class:'fr',style:'justify-content:flex-end'},send),codeRow,
-    h('div',{class:'fr',style:'justify-content:center;margin-top:16px'},h('button',{class:'btn',text:'先試用（資料只存在這個瀏覽器）',onclick:()=>{ $('#auth').classList.remove('on'); started=false; B=makeLocal(); startSync(); }})));
+    link.disabled=false; }});
+  [em,pw].forEach(x=>x.addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.isComposing){e.preventDefault();login.click()} }));
+  box.append(h('h2',{text:'登入隨手板'}),msg,h('div',{class:'fr'},em),h('div',{class:'fr'},pw),
+    h('div',{class:'fr',style:'justify-content:flex-end'},login),
+    h('div',{class:'fr',style:'justify-content:center;margin-top:12px'},link),
+    h('div',{class:'fr',style:'justify-content:center;margin-top:8px'},h('button',{class:'btn',text:'先試用（資料只存在這個瀏覽器）',onclick:()=>{ $('#auth').classList.remove('on'); started=false; B=makeLocal(); startSync(); }})));
 }
 
 /* =====================================================================
