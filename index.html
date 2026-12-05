@@ -19,6 +19,7 @@
   <nav>
     <button data-tab="board" class="on">白板</button>
     <button data-tab="list">清單</button>
+    <button data-tab="gantt">時程</button>
     <button data-tab="rem">提醒<span class="badge" id="badge"></span></button>
   </nav>
   <button id="sync" title="同步狀態">載入中…</button>
@@ -67,6 +68,10 @@
     </div>
     <div id="listBox"></div>
   </div></div></section>
+  <section class="view" id="vGantt">
+    <div id="gTools"><button class="chipb" data-gz="week">週</button><button class="chipb" data-gz="month">月</button><button class="chipb" data-gz="quarter">季</button><button class="chipb" id="gToday">今天</button><button class="chipb on" id="gDone">顯示已完成</button><span class="hint2" style="padding:0 6px">拖橫條＝移動；拖兩端＝改開始／結束日；點一下＝編輯</span></div>
+    <div id="gScroll"><div id="gBox"></div><div id="gEmpty" class="hint2" style="display:none;padding:28px 18px;text-align:center">還沒有排程的項目。<br>在便條的編輯視窗設定「開始日」和「日期」，就會出現在這裡；群組會變成一條條泳道。</div></div>
+  </section>
   <section class="view" id="vRem"><div class="scroll"><div class="wrap">
     <div id="remBox"></div>
     <div class="hint2" id="notiHint"></div>

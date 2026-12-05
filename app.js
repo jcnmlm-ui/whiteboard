@@ -59,7 +59,8 @@ function parseQuick(src){
 function fmtDue(c){
   const p=c.due.split('T'); const dt=new Date(p[0]+'T00:00');
   let s=(dt.getMonth()+1)+'/'+dt.getDate()+'（'+WK[dt.getDay()]+'）'; if(p[1]) s+=' '+p[1];
-  if(dt.getFullYear()!==new Date().getFullYear()) s=dt.getFullYear()+'/'+s; return s;
+  if(dt.getFullYear()!==new Date().getFullYear()) s=dt.getFullYear()+'/'+s;
+  if(c.start&&c.start!==p[0]){ const sd=new Date(c.start+'T00:00'); s=(sd.getMonth()+1)+'/'+sd.getDate()+' → '+s } return s;
 }
 function spanTxt(m){return m<60?m+' 分鐘':m<1440?Math.floor(m/60)+' 小時':m<10080?Math.floor(m/1440)+' 天':(m%10080<1440?Math.floor(m/10080)+' 週':Math.floor(m/1440)+' 天')}
 function cd(c){
@@ -143,7 +144,7 @@ function setFont(v,quiet){ fontScale=Math.round(Math.min(1.6,Math.max(.8,v))*20)
 
 /* ---------- 資料 ↔ 資料庫列 ---------- */
 function toRowI(it){
-  return {id:it.id,kind:it.kind,text:it.text||'',x:it.x,y:it.y,w:it.w,h:it.kind==='note'?null:it.h,color:it.color||0,z:it.z||0,...(it.icon!==undefined?{icon:it.icon||null}:{}),...(it.files!==undefined?{files:(it.files&&it.files.length)?it.files:null}:{}),
+  return {id:it.id,kind:it.kind,text:it.text||'',x:it.x,y:it.y,w:it.w,h:it.kind==='note'?null:it.h,color:it.color||0,z:it.z||0,...(it.icon!==undefined?{icon:it.icon||null}:{}),...(it.start!==undefined?{start_date:it.start||null}:{}),...(it.files!==undefined?{files:(it.files&&it.files.length)?it.files:null}:{}),
     parent_id:it.parent||null,collapsed:!!it.collapsed,
     due:it.due?it.due.slice(0,10):null,due_time:(it.due&&it.due.length>10)?it.due.slice(11,16):null,
     remind_min:it.remind==null?0:it.remind,done:!!it.done,urls:it.urls||[],image_path:it.img||null,created_at:new Date(it.created||Date.now()).toISOString()};
@@ -152,7 +153,7 @@ function fromRowI(r){
   let due=''; if(r.due){due=String(r.due).slice(0,10); if(r.due_time) due+='T'+String(r.due_time).slice(0,5);}
   return {id:r.id,kind:(r.kind==='group'||r.kind==='draw'||r.kind==='sticker')?r.kind:'note',text:r.text||'',x:+r.x||0,y:+r.y||0,w:+r.w||200,h:r.h==null?null:+r.h,color:r.color||0,z:r.z||0,
     parent:r.parent_id||null,collapsed:!!r.collapsed,due,remind:r.remind_min==null?0:r.remind_min,done:!!r.done,
-    urls:Array.isArray(r.urls)?r.urls:[],img:r.image_path||'',created:r.created_at?Date.parse(r.created_at):Date.now(),...(r.icon?{icon:r.icon}:{}),...((Array.isArray(r.files)&&r.files.length)?{files:r.files}:{})};
+    urls:Array.isArray(r.urls)?r.urls:[],img:r.image_path||'',created:r.created_at?Date.parse(r.created_at):Date.now(),...(r.icon?{icon:r.icon}:{}),...(r.start_date?{start:String(r.start_date).slice(0,10)}:{}),...((Array.isArray(r.files)&&r.files.length)?{files:r.files}:{})};
 }
 const toRowR=r=>({id:r.id,a:r.a,b:r.b,label:r.label||'',directed:!!r.directed,created_at:new Date(r.created||Date.now()).toISOString()});
 const fromRowR=r=>({id:r.id,a:r.a,b:r.b,label:r.label||'',directed:!!r.directed,created:r.created_at?Date.parse(r.created_at):Date.now()});
@@ -229,7 +230,7 @@ async function flush(){
     if(pendCount()) flushSoon(300);
   }catch(e){
     console.warn('sync failed',e); online=false; flushing=false; setStatus(); flushSoon(8000);
-    if(e&&(e.code==='23514'||e.code==='PGRST204'||e.code==='42703')) toast('資料庫還沒升級，部分功能無法同步：請在 Supabase 執行 supabase/upgrade_icons.sql 與 supabase/upgrade_files.sql',{ms:9000});
+    if(e&&(e.code==='23514'||e.code==='PGRST204'||e.code==='42703')) toast('資料庫還沒升級，部分功能無法同步：請在 Supabase 執行 supabase/upgrade_icons.sql、upgrade_files.sql 與 upgrade_gantt.sql',{ms:9000});
     else if(e&&(e.code==='42501'||e.status===403)) toast('沒有寫入權限：請確認登入的 Email 已加入白名單',{ms:6000});
   }
 }
@@ -1201,6 +1202,9 @@ function openEditor(id,focus){
     const setDue=()=>{ const d=dI.value,t=tI.value; if(!d) tI.value=''; keyed('設定日期',()=>upd(id,{due:d?(t?d+'T'+t:d):''})); };
     dI.onchange=setDue; tI.onchange=setDue;
     A(sh,h('div',{class:'fr'},h('label',{text:'日期'}),dI,tI,h('button',{class:'btn',text:'清除',onclick:()=>{dI.value='';tI.value='';setDue()}})));
+    const sI=h('input',{type:'date',id:'edStart','aria-label':'開始日',value:it.start||''});
+    sI.onchange=()=>{ const v=sI.value, d=(it.due||'').slice(0,10); if(v&&d&&v>d){ toast('開始日晚於結束日，已調整為同一天'); sI.value=d } keyed('設定開始日',()=>upd(id,{start:sI.value||''})) };
+    A(sh,h('div',{class:'fr'},h('label',{text:'開始日'}),sI,h('button',{class:'btn',text:'清除',onclick:()=>{sI.value='';sI.onchange()}}),h('span',{class:'hint2',style:'padding:0',text:'設了會出現在「時程」'})));
     const rs=h('select',{id:'edRemind','aria-label':'提醒'});
     [['-1','不提醒'],['0','準時（只有日期＝當天 9:00）'],['10','10 分鐘前'],['60','1 小時前'],['1440','1 天前'],['4320','3 天前'],['10080','1 週前']].forEach(([v,t])=>rs.append(h('option',{value:v,text:t})));
     rs.value=String(it.remind==null?0:it.remind); rs.onchange=()=>keyed('設定提醒',()=>upd(id,{remind:+rs.value}));
@@ -1316,7 +1320,7 @@ function renderBanner(){
 }
 $('#banner').onclick=()=>setTab('rem');
 function renderAll(){
-  renderBoard(); if(tab==='list')renderList(); if(tab==='rem')renderRem(); renderBanner(); updateSel(); setStatus(); if(findOn) paintFindList();
+  renderBoard(); if(tab==='list')renderList(); if(tab==='rem')renderRem(); if(tab==='gantt'&&!gDrag)renderGantt(); renderBanner(); updateSel(); setStatus(); if(findOn) paintFindList();
   if(edId&&!items.has(edId)){ $('#modal').classList.remove('on'); edId=null; }
 }
 applyTheme(); applyBg(); paintPenBar();
@@ -1333,10 +1337,118 @@ $('#findIn').addEventListener('keydown',e=>{
 document.querySelectorAll('#findPop .chipb').forEach(b=>b.onclick=()=>{ findFilter=b.dataset.ff; document.querySelectorAll('#findPop .chipb').forEach(x=>x.classList.toggle('on',x===b)); findAct=0; paintFindList(); renderBoard() });
 $('#findAll').onclick=()=>{ const L=$('#findList')._list||[]; if(!L.length){ fitAll(); return } let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9; L.forEach(it=>{ const r=rectOf(visOf(it)); x0=Math.min(x0,r.x);y0=Math.min(y0,r.y);x1=Math.max(x1,r.x+r.w);y1=Math.max(y1,r.y+r.h) }); tweenView(viewForRect(x0,y0,x1,y1,1.2,150)) };
 $('#focusEnd').onclick=endFocus;
+/* =====================================================================
+   時程（甘特圖）：用便條的「開始日」＋「日期」畫出來，群組＝泳道
+   ===================================================================== */
+const GZ={week:{w:34,name:'週'},month:{w:14,name:'月'},quarter:{w:5,name:'季'}};
+let gZoom=GZ[LS.get('sh.gz')]?LS.get('sh.gz'):'week', gDrag=null, gLo=0, gShowDone=LS.get('sh.gd')!=='0';
+const dnOf=s=>{ const m=/^(\d{4})-(\d\d)-(\d\d)/.exec(s||''); return m?Math.round(Date.UTC(+m[1],+m[2]-1,+m[3])/864e5):null };
+const fromDn=n=>{ const d=new Date(n*864e5); return d.getUTCFullYear()+'-'+pad(d.getUTCMonth()+1)+'-'+pad(d.getUTCDate()) };
+const mdOf=n=>{ const d=new Date(n*864e5); return (d.getUTCMonth()+1)+'/'+d.getUTCDate() };
+const todayDn=()=>dnOf(ymd(new Date()));
+function gSpan(c){ // → {s,e,ms}（ms＝只有單一日期的里程碑）
+  const s=dnOf(c.start), e=dnOf(c.due); if(s==null&&e==null) return null;
+  if(s!=null&&e!=null) return {s:Math.min(s,e),e:Math.max(s,e),ms:false};
+  if(e!=null) return {s:e,e:e,ms:true};
+  return {s:s,e:s,ms:false,open:true};
+}
+function renderGantt(){
+  const root=$('#gBox'), sc=$('#gScroll'), keepL=sc.scrollLeft, keepT=sc.scrollTop; root.textContent='';
+  const sched=[...items.values()].filter(c=>c.kind==='note'&&gSpan(c)&&(gShowDone||!c.done));
+  $('#gEmpty').style.display=sched.length?'none':'block'; root.style.display=sched.length?'block':'none';
+  if(!sched.length) return;
+  const dw=GZ[gZoom].w, T=todayDn(); let lo=T-7, hi=T+28;
+  sched.forEach(c=>{ const g=gSpan(c); lo=Math.min(lo,g.s-7); hi=Math.max(hi,g.e+21) });
+  if(hi-lo<(gZoom==='quarter'?150:gZoom==='month'?70:28)) hi=lo+(gZoom==='quarter'?150:gZoom==='month'?70:28);
+  const dow=n=>(new Date(n*864e5).getUTCDay()+6)%7; lo-=dow(lo); gLo=lo;
+  const days=hi-lo+1, TW=days*dw, LAB=window.innerWidth<560?112:176, RH=32, HH=48;
+  // 泳道
+  const lanes=[], byG=new Map();
+  [...items.values()].filter(g=>g.kind==='group').sort((a,b)=>(a.y-b.y)||(a.x-b.x)).forEach(g=>{ const L={g,rows:[]}; byG.set(g.id,L); lanes.push(L) });
+  const free={g:null,rows:[]}; 
+  sched.forEach(c=>{ const L=(c.parent&&byG.get(c.parent))||free; L.rows.push(c) });
+  lanes.push(free);
+  lanes.forEach(L=>L.rows.sort((a,b)=>gSpan(a).s-gSpan(b).s||(a.created-b.created)));
+  const inner=h('div',{id:'gInner',style:'width:'+(LAB+TW)+'px'}); root.append(inner);
+  // 表頭
+  const head=h('div',{class:'ghd',style:'height:'+HH+'px'});
+  const corner=h('div',{class:'gcorner',style:'width:'+LAB+'px;height:'+HH+'px',text:'項目'}), tl=h('div',{class:'gtlh',style:'width:'+TW+'px;height:'+HH+'px'});
+  // 月份列
+  for(let n=lo;n<=hi;){ const d=new Date(n*864e5), y=d.getUTCFullYear(), m=d.getUTCMonth(), next=Math.round(Date.UTC(y,m+1,1)/864e5), e=Math.min(hi+1,next);
+    tl.append(h('div',{class:'gm',style:'left:'+(n-lo)*dw+'px;width:'+(e-n)*dw+'px',text:(e-n)*dw>50?(y+'年'+(m+1)+'月'):''})); n=e; }
+  // 刻度列
+  for(let n=lo;n<=hi;n++){
+    const d=new Date(n*864e5), wd=d.getUTCDay(), dd=d.getUTCDate();
+    if(gZoom==='week') tl.append(h('div',{class:'gt'+((wd===0||wd===6)?' we':'')+(n===T?' td':''),style:'left:'+(n-lo)*dw+'px;width:'+dw+'px',text:String(dd)}));
+    else if(gZoom==='month'){ if(wd===1) tl.append(h('div',{class:'gt',style:'left:'+(n-lo)*dw+'px;width:'+dw*7+'px',text:mdOf(n)})) }
+    else if(dd===1) tl.append(h('div',{class:'gt',style:'left:'+(n-lo)*dw+'px;width:'+dw*28+'px',text:(d.getUTCMonth()+1)+'月'}));
+  }
+  head.append(corner,tl); inner.append(head);
+  // 列
+  let rowN=0;
+  const mkRow=(cls)=>h('div',{class:'grow '+cls,style:'height:'+RH+'px'});
+  lanes.forEach(L=>{ if(!L.rows.length) return;
+    const gr=mkRow('lane'); gr.append(h('div',{class:'glab',style:'width:'+LAB+'px'},h('b',{text:(L.g?((L.g.icon?L.g.icon+' ':'')+titleOf(L.g)):'（未分組）')}),h('span',{class:'gc',text:L.rows.length+''})),h('div',{class:'gtl',style:'width:'+TW+'px'})); inner.append(gr); rowN++;
+    L.rows.forEach(c=>{ const g=gSpan(c), r=mkRow(''); const bg=SW_COL[c.color||0];
+      const lab=h('div',{class:'glab it'+(c.done?' done':''),style:'width:'+LAB+'px',title:titleOf(c)},h('span',{class:'gn',text:titleOf(c),onclick:()=>openEditor(c.id)}),
+        h('button',{class:'gp',title:'在白板上顯示','aria-label':'在白板上顯示',text:'📍',onclick:()=>{ setTab('board'); focusItem(c.id) }}));
+      const tlc=h('div',{class:'gtl',style:'width:'+TW+'px'});
+      const bar=h('div',{class:'gbar'+(g.ms?' ms':'')+(g.open?' open':'')+(c.done?' done':'')+((!c.done&&g.e<T)?' over':''),'data-id':c.id,
+        title:titleOf(c)+'\n'+(g.ms?mdOf(g.s):mdOf(g.s)+' ～ '+mdOf(g.e)+(g.open?'（還沒設結束日）':'')),style:'background:'+bg});
+      paintBar(bar,c,g,dw,lo);
+      bar.addEventListener('pointerdown',e=>gBarDown(e,c.id,bar,g));
+      tlc.append(bar); r.append(lab,tlc); inner.append(r); rowN++; });
+  });
+  // 覆蓋層：今天線、週末
+  const over=h('div',{id:'gOver',style:'left:'+LAB+'px;top:'+HH+'px;width:'+TW+'px;height:'+rowN*RH+'px'});
+  over.append(h('div',{class:'gtoday',style:'left:'+((T-lo)*dw+dw/2)+'px'}));
+  inner.append(over);
+  if(gZoom==='week') inner.style.setProperty('--gday',dw+'px'); else inner.style.setProperty('--gday',(dw*7)+'px');
+  inner.dataset.z=gZoom;
+  sc.scrollLeft=keepL; sc.scrollTop=keepT;
+}
+function paintBar(bar,c,g,dw,lo){
+  const left=(g.s-lo)*dw, w=Math.max(g.ms?16:dw, (g.e-g.s+1)*dw);
+  bar.style.left=(g.ms?left+dw/2-8:left)+'px'; bar.style.width=w+'px';
+  bar.textContent=''; if(g.ms){ bar.append(h('span',{class:'gml',text:titleOf(c)+' · '+mdOf(g.s)})) } else bar.append(h('span',{class:'gbt',text:titleOf(c)}),h('i',{class:'hl'}),h('i',{class:'hr'}));
+}
+function gBarDown(e,id,bar,g){
+  if(e.button||gDrag) return; const c=items.get(id); if(!c) return;
+  const r=bar.getBoundingClientRect(), x=e.clientX-r.left; const dw=GZ[gZoom].w;
+  const mode=g.ms?'m':(x<9?'l':(r.width-x<9?'r':'m'));
+  gDrag={id,bar,mode,x0:e.clientX,dd:0,moved:false,g,dw}; try{ bar.setPointerCapture(e.pointerId) }catch(_){}
+  e.preventDefault(); e.stopPropagation();
+  const mv=ev=>{ if(!gDrag) return; const dx=ev.clientX-gDrag.x0; if(Math.abs(dx)>4) gDrag.moved=true; if(!gDrag.moved) return;
+    const dd=Math.round(dx/dw); gDrag.dd=dd; let s=g.s,e2=g.e;
+    if(mode==='m'){ s+=dd; e2+=dd } else if(mode==='l'){ s=Math.min(g.s+dd,g.e) } else { e2=Math.max(g.e+dd,g.s) }
+    bar.classList.add('drag'); paintBar(bar,c,{s,e:e2,ms:g.ms,open:g.open&&mode!=='r'},dw,gLo);
+    bar.title=mdOf(s)+(g.ms?'':' ～ '+mdOf(e2)); };
+  const up=ev=>{ bar.removeEventListener('pointermove',mv); bar.removeEventListener('pointerup',up); bar.removeEventListener('pointercancel',up);
+    const d=gDrag; gDrag=null; bar.classList.remove('drag'); if(!d) return;
+    if(!d.moved){ openEditor(id); return }
+    if(!d.dd){ renderGantt(); return }
+    const cur=items.get(id); if(!cur) return; const tm=(cur.due&&cur.due.length>10)?cur.due.slice(10):'';
+    let patch={}; const hasS=dnOf(cur.start)!=null, hasD=dnOf(cur.due)!=null;
+    if(d.mode==='m'){ if(hasS) patch.start=fromDn(dnOf(cur.start)+d.dd); if(hasD) patch.due=fromDn(dnOf(cur.due)+d.dd)+tm; }
+    else if(d.mode==='l'){ const ns=Math.min(g.s+d.dd,g.e); patch.start=fromDn(ns) }
+    else { const ne=Math.max(g.e+d.dd,g.s); patch.due=fromDn(ne)+tm }
+    tx('調整時程',()=>upd(id,patch),{key:'gantt:'+id}); renderAll(); };
+  bar.addEventListener('pointermove',mv); bar.addEventListener('pointerup',up); bar.addEventListener('pointercancel',up);
+}
+function ganttToToday(){ const sc=$('#gScroll'); const LAB=window.innerWidth<560?112:176; sc.scrollLeft=Math.max(0,(todayDn()-gLo)*GZ[gZoom].w-sc.clientWidth*.3); }
+function paintGBar(){
+  document.querySelectorAll('#gTools [data-gz]').forEach(b=>b.classList.toggle('on',b.dataset.gz===gZoom));
+  $('#gDone').classList.toggle('on',gShowDone);
+}
+document.querySelectorAll('#gTools [data-gz]').forEach(b=>b.onclick=()=>{ gZoom=b.dataset.gz; LS.set('sh.gz',gZoom); paintGBar(); renderGantt(); ganttToToday() });
+$('#gToday').onclick=ganttToToday;
+$('#gDone').onclick=()=>{ gShowDone=!gShowDone; LS.set('sh.gd',gShowDone?'1':'0'); paintGBar(); renderGantt() };
+paintGBar();
+
 function setTab(t){
   if(t!=='board'&&penMode) togglePen(false);
   tab=t; document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));
-  $('#vBoard').classList.toggle('on',t==='board'); $('#vList').classList.toggle('on',t==='list'); $('#vRem').classList.toggle('on',t==='rem'); renderAll();
+  $('#vBoard').classList.toggle('on',t==='board'); $('#vList').classList.toggle('on',t==='list'); $('#vRem').classList.toggle('on',t==='rem'); $('#vGantt').classList.toggle('on',t==='gantt'); renderAll(); if(t==='gantt') ganttToToday();
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
 document.querySelectorAll('.chipb[data-f]').forEach(b=>b.onclick=()=>{filter=b.dataset.f;document.querySelectorAll('.chipb[data-f]').forEach(x=>x.classList.toggle('on',x===b));renderList()});
