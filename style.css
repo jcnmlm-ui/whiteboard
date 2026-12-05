@@ -266,3 +266,50 @@ svg.ink.dim,.sticker.dim{opacity:.15}
 #emojiPop .egrid button:hover{background:var(--bg)}
 #emojiPop .frow{display:flex;gap:6px;align-items:center}
 #emojiPop input{flex:1;min-width:0;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:10px;padding:8px 10px;font:inherit;outline:none}
+
+/* ---- 字體大小（全域，選單可調）---- */
+:root{--fs:1}
+.card{font-size:calc(15px*var(--fs))}
+.card .due,.card .u,.card .fc{font-size:.8em}
+.ghead{font-size:calc(15px*var(--fs))}
+.ghead .cnt{font-size:.8em}
+.row .t,.row .due,.row .u{font-size:calc(15px*var(--fs))}
+.row .due,.row .u{font-size:calc(12px*var(--fs))}
+.sheet textarea,#capIn{font-size:calc(15px*var(--fs))}
+@media (pointer:coarse),(max-width:720px){ .sheet textarea,#capIn{font-size:max(16px,calc(15px*var(--fs)))!important} }
+.sheet .fr label,.sheet .fr select,.sheet .fr input,.sheet .ulist .it,.sheet .rlist .it{font-size:calc(13px*var(--fs))}
+.fsrow{display:flex;align-items:center;gap:6px;padding:6px 8px;font-size:14px;flex-wrap:wrap}
+.fsrow button{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:4px 10px;min-height:32px}
+/* ---- 附件 ---- */
+.fl{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.fc{background:rgba(0,0,0,.09);border-radius:8px;padding:2px 9px;cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fc:hover{background:rgba(0,0,0,.18)}
+.fc.more{cursor:default}
+.flist .it{display:flex;align-items:center;gap:6px;background:var(--bg);border-radius:8px;padding:4px 6px 4px 10px;font-size:13px}
+.flist{display:flex;flex-direction:column;gap:4px;width:100%}
+.flist .fn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.flist .fs{color:var(--mute);font-size:12px;white-space:nowrap}
+.flist button{border:0;background:transparent;padding:2px 6px;font-size:15px}
+#pv{display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:60;align-items:center;justify-content:center;padding:2vh 2vw}
+#pv.on{display:flex}
+.pvbox{background:var(--panel);color:var(--ink);border-radius:14px;width:min(1000px,100%);height:min(92vh,100%);display:flex;flex-direction:column;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.4)}
+.pvhead{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);flex:none}
+.pvt{flex:1;min-width:0;display:flex;flex-direction:column}
+.pvt b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
+.pvt span{font-size:12px;color:var(--mute)}
+#pvBody{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;-webkit-overflow-scrolling:touch}
+.pvimg{max-width:100%;max-height:100%;object-fit:contain;margin:auto;display:block;padding:8px}
+.pvframe{flex:1;border:0;width:100%;min-height:60vh;background:#fff}
+.pvtext{margin:0;padding:12px;white-space:pre-wrap;word-break:break-word;font:13px/1.6 ui-monospace,Menlo,Consolas,monospace}
+.pvdoc{background:#e9e9e9;padding:8px;overflow:auto;color:#000}
+.pvnote{font-size:12px;color:var(--mute);padding:8px 12px}
+.pvmsg{margin:auto;text-align:center;display:flex;flex-direction:column;gap:12px;align-items:center;padding:24px;line-height:1.7}
+.pvmsg .big{font-size:48px}
+.pvtabs{display:flex;gap:4px;padding:8px 8px 0;overflow-x:auto;flex:none}
+.pvtabs button{border:1px solid var(--line);background:var(--bg);border-radius:8px 8px 0 0;padding:5px 12px;white-space:nowrap;font-size:13px}
+.pvtabs button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.pvgrid{overflow:auto;flex:1;padding:8px}
+.pvgrid table{border-collapse:collapse;font-size:13px}
+.pvgrid td{border:1px solid var(--line);padding:3px 8px;white-space:pre;max-width:280px;overflow:hidden;text-overflow:ellipsis}
+.pvslides{padding:8px 12px;display:flex;flex-direction:column;gap:10px}
+.pvslide{border:1px solid var(--line);border-radius:10px;padding:10px 12px;white-space:pre-wrap;line-height:1.6;font-size:14px}

@@ -81,13 +81,14 @@
     <div class="fr" style="margin:0;justify-content:flex-end"><button class="btn" id="dpClear">清除</button><button class="btn pri" id="dpOk">確定</button></div>
   </div>
   <div id="capRow">
-    <button class="ibtn" id="btnImg" aria-label="加入圖片" title="加入圖片／截圖">🖼</button>
+    <button class="ibtn" id="btnImg" aria-label="加入圖片或檔案" title="加入圖片、截圖或檔案（Excel／Word／PPT／PDF…）">🖼</button>
     <button class="ibtn" id="btnDate" aria-label="設定日期" title="設定日期">📅</button>
     <textarea id="capIn" rows="1" placeholder="隨手記…（Enter 送出，Shift+Enter 換行）" enterkeyhint="send"></textarea>
     <button id="capAdd">記下</button>
   </div>
 </footer>
-<input type="file" id="file" accept="image/*" multiple hidden>
+<input type="file" id="file" multiple hidden>
+<input type="file" id="fileAny" multiple hidden>
 
 <div id="menu" class="pop2"></div>
 <div id="alignPop" class="pop2"></div>
@@ -96,6 +97,7 @@
 
 <div id="modal"><div class="sheet" id="sheet"></div></div>
 <div id="lb"><img id="lbImg" alt=""></div>
+<div id="pv" role="dialog" aria-label="附件預覽"><div class="pvbox"><div class="pvhead"><div class="pvt"><b id="pvName"></b><span id="pvMeta"></span></div><button class="btn" id="pvDl">⬇ 下載</button><button class="btn" id="pvClose" aria-label="關閉">✕</button></div><div id="pvBody"></div></div></div>
 <div id="dlg"><div class="sheet" id="dlgBox"></div></div>
 <div id="auth"><div class="sheet" id="authBox"></div></div>
 <div id="toast" role="status"></div>
