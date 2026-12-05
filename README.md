@@ -102,3 +102,6 @@ supabase/allow_me.sql              把你的 Email 加進白名單
   舊版 .doc／.xls／.ppt 無法預覽，只能下載。
 - **需要升級資料庫**：在 Supabase SQL Editor 執行一次 `supabase/upgrade_files.sql`（新增附件欄位並放寬儲存空間的檔案類型與大小）。
 - 已知限制：刪除便條或附件時，雲端檔案不會同步刪除（會佔用儲存空間）。
+
+## 更新：網址縮圖
+便條上的網址會顯示縮圖：YouTube 直接取影片封面；其他網站透過 Microlink（免費服務）取網頁的預覽圖與標題。☰ 選單可切換成「只顯示 YouTube」。需要登入的頁面通常取不到圖。

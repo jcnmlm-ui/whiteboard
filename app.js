@@ -96,6 +96,22 @@ function normUrl(s){
   try{const u=new URL(s); if(u.protocol!=='http:'&&u.protocol!=='https:') return ''; if(!u.hostname.includes('.')&&u.hostname!=='localhost') return ''; return u.href}catch(e){return ''}
 }
 function domainOf(u){try{return new URL(u).hostname.replace(/^www\./,'')}catch(e){return u}}
+/* ---------- 網址縮圖：YouTube 直接取封面；其他網站用 Microlink 取 og:image（可在選單關閉） ---------- */
+function ytId(u){ try{ const x=new URL(u), h=x.hostname.replace(/^(www|m)\./,''); let id='';
+  if(h==='youtu.be') id=x.pathname.slice(1).split('/')[0]; else if(h==='youtube.com'||h==='music.youtube.com'){ if(x.pathname==='/watch') id=x.searchParams.get('v')||''; else { const m=/^\/(shorts|embed|live)\/([^/?]+)/.exec(x.pathname); if(m) id=m[2] } }
+  return /^[\w-]{11}$/.test(id)?id:'' }catch(e){ return '' } }
+let linkPv=LS.get('sh.lp')!=='0';
+const metaC=(()=>{ try{return JSON.parse(LS.get('sh.meta'))||{}}catch(e){return{}} })(), metaBusy=new Set();
+function saveMeta(){ const k=Object.keys(metaC); if(k.length>300) k.slice(0,k.length-300).forEach(x=>delete metaC[x]); LS.set('sh.meta',JSON.stringify(metaC)) }
+function linkMeta(u){
+  const y=ytId(u); if(y) return {img:'https://i.ytimg.com/vi/'+y+'/hqdefault.jpg',title:'▶ YouTube 影片'};
+  if(!linkPv||!/^https?:/i.test(u)) return null;
+  const c=metaC[u]; if(c&&(c.img||Date.now()-c.t<864e5*3)) return c.img?c:null;
+  if(!metaBusy.has(u)&&navigator.onLine!==false){ metaBusy.add(u);
+    fetch('https://api.microlink.io/?url='+encodeURIComponent(u)).then(r=>r.json()).then(j=>{ const d=j&&j.data||{}; metaC[u]={img:(d.image&&d.image.url)||(d.logo&&d.logo.url)||'',title:d.title||'',t:Date.now()}; saveMeta() })
+      .catch(()=>{ metaC[u]={img:'',title:'',t:Date.now()} }).finally(()=>{ metaBusy.delete(u); if(!dragging) renderAll() }) }
+  return null;
+}
 function openUrl(u){ const n=normUrl(u); if(n) window.open(n,'_blank','noopener,noreferrer'); }
 
 /* ---------- 狀態 ---------- */
@@ -446,6 +462,8 @@ function paintNote(el,id,c,focus){
   const im=el.querySelector('.im'), src=imgUrl(c.img);
   if(c.img){ im.style.display='block'; if(src&&im.getAttribute('src')!==src) im.src=src; } else { im.removeAttribute('src'); im.style.display='none'; }
   const tx_=el.querySelector('.tx'); tx_.textContent=c.text; tx_.style.display=c.text?'block':'none';
+  const lp=el.querySelector('.lp'); let lm=null, lu=''; if(!c.img) for(const u of (c.urls||[])){ const m=linkMeta(u); if(m&&m.img){ lm=m; lu=u; break } }
+  if(lm){ if(lp.dataset.u!==lu+lm.img){ lp.dataset.u=lu+lm.img; lp.textContent=''; lp.setAttribute('data-url',lu); lp.append(h('img',{src:lm.img,alt:'',draggable:'false',referrerpolicy:'no-referrer',onerror:function(){this.parentNode.style.display='none'}}),lm.title?h('div',{class:'lt',text:lm.title}):null) } lp.style.display='block' } else { lp.style.display='none'; lp.dataset.u='' }
   const ub=el.querySelector('.urls'); const key=(c.urls||[]).join('|');
   if(ub.dataset.k!==key){ ub.dataset.k=key; ub.textContent=''; (c.urls||[]).forEach(u=>ub.append(h('span',{class:'u','data-url':u,title:u,text:'🔗 '+domainOf(u)}))); }
   ub.style.display=(c.urls&&c.urls.length)?'flex':'none';
@@ -465,7 +483,7 @@ function paintGroup(el,id,g,focus){
   el.style.zIndex=g.z||0;
   const gi=el.querySelector('.gi'); if(g.icon){ gi.style.display='inline'; gi.textContent=g.icon } else gi.style.display='none';
 }
-function mkNoteEl(id){ return h('div',{class:'card','data-id':id},h('div',{class:'ico'}),h('img',{class:'im',alt:'',draggable:'false'}),h('div',{class:'tx'}),h('div',{class:'urls'}),h('div',{class:'fl'}),h('div',{class:'due'}),h('div',{class:'rs'})) }
+function mkNoteEl(id){ return h('div',{class:'card','data-id':id},h('div',{class:'ico'}),h('img',{class:'im',alt:'',draggable:'false'}),h('div',{class:'lp'}),h('div',{class:'tx'}),h('div',{class:'urls'}),h('div',{class:'fl'}),h('div',{class:'due'}),h('div',{class:'rs'})) }
 function mkGroupEl(id){ return h('div',{class:'group','data-id':id},h('div',{class:'ghead'},h('button',{class:'tg','data-act':'toggle'}),h('span',{class:'gi'}),h('span',{class:'gt'}),h('span',{class:'cnt'})),h('div',{class:'rs'})) }
 /* ---------- 畫筆筆跡（kind='draw'；點的座標存在 text 的 JSON，相對於項目的 x,y） ---------- */
 const INK=['var(--ink)','#d9482f','#e08a1e','#2f8f5b','#2f6fb5','#8a4fb8'];
@@ -1578,6 +1596,7 @@ $('#menuBtn').onclick=e=>{
   m.append(h('div',{class:'fsrow'},h('span',{text:'🔤 字體大小'}),h('button',{text:'A−','aria-label':'縮小字體',onclick:()=>{setFont(fontScale-.1);fsv.textContent=Math.round(fontScale*100)+'%'}}),
     (window.fsv=h('b',{text:Math.round(fontScale*100)+'%',style:'min-width:44px;text-align:center'})),h('button',{text:'A＋','aria-label':'放大字體',onclick:()=>{setFont(fontScale+.1);fsv.textContent=Math.round(fontScale*100)+'%'}}),
     h('button',{text:'還原',onclick:()=>{setFont(1);fsv.textContent='100%'}})));
+  mb('🖼 網址縮圖：'+(linkPv?'開（網站用 Microlink 取圖）':'只顯示 YouTube')+'（切換）',()=>{ linkPv=!linkPv; LS.set('sh.lp',linkPv?'1':'0'); renderAll(); toast(linkPv?'網址縮圖：開':'網址縮圖：只顯示 YouTube') });
   mb('⌨ 快捷鍵與手勢',showHelp);
   if(B&&B.mode!=='local') mb('🔄 立即同步',()=>{ resync(true); flush(); toast('同步中…') });
   mb('💾 匯出備份（JSON）',exportJson);
