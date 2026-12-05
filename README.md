@@ -18,7 +18,7 @@
 ```
 index.html / style.css / app.js   前端（純靜態，無需建置）
 config.js                          填 Supabase URL 與 publishable key
-vendor/supabase.js                 supabase-js 2.120.0（已內附，不依賴 CDN）
+whiteboard/supabase.js                 supabase-js 2.120.0（已內附，不依賴 CDN）
 sw.js / manifest.webmanifest / icon-*.png   讓手機可「加入主畫面」、可離線開啟
 supabase/schema.sql                資料表、RLS、即時同步、圖片 bucket
 supabase/allow_me.sql              把你的 Email 加進白名單
@@ -32,7 +32,7 @@ supabase/allow_me.sql              把你的 Email 加進白名單
 2. 打開 `supabase/allow_me.sql`，把 `you@example.com` 改成你的登入信箱，執行。
    > 資料表都用 `sh_` 開頭，放進已有其他用途的專案不會衝突；而且只有白名單內的 Email 能讀寫，同專案的其他使用者看不到、也寫不進來。
 3. Authentication → URL Configuration：
-   - **Site URL** 與 **Redirect URLs** 都加上你的 GitHub Pages 網址，例如 `https://你的帳號.github.io/suishou/`。
+   - **Site URL** 與 **Redirect URLs** 都加上你的 GitHub Pages 網址，例如 `https://你的帳號.github.io/whiteboard/`。
 4. Authentication → Email Templates → **Magic Link**：在信件內容加一行 `驗證碼：{{ .Token }}`。
    > 手機把網站「加入主畫面」後，信中的連結會在瀏覽器開啟、不是在 App 裡；這時改輸入驗證碼就能登入。
 5. Project Settings → API，複製 **Project URL** 與 **publishable key**（`sb_publishable_…`，或 anon key）。
@@ -79,4 +79,4 @@ supabase/allow_me.sql              把你的 Email 加進白名單
 筆跡存在原本的 `sh_items` 表，需要多允許一個種類。到 Supabase SQL Editor 執行 `supabase/upgrade_draw.sql`。沒執行的話，其他功能照常，只是筆跡會停在本機、不會同步。
 
 ### 第三方元件
-畫筆平滑曲線使用 [perfect-freehand](https://github.com/steveruizok/perfect-freehand)（MIT 授權），已打包成 `vendor/freehand.js`。
+畫筆平滑曲線使用 [perfect-freehand](https://github.com/steveruizok/perfect-freehand)（MIT 授權），已打包成 `whiteboard/freehand.js`。

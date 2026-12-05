@@ -435,9 +435,9 @@ function paintNote(el,id,c,focus){
   const du=el.querySelector('.due'), k=cd(c);
   if(k){ du.style.display='inline-block'; du.textContent='📅 '+fmtDue(c)+' · '+k.text; du.dataset.s=k.state; } else du.style.display='none';
 }
-function paintGroup(el,id,g){
+function paintGroup(el,id,g,focus){
   const n=kids(id).length;
-  el.className='group c'+(g.color||0)+(g.collapsed?' col':'')+(sel.has(id)?' sel':'')+(linkFrom===id?' lf':'');
+  el.className='group c'+(g.color||0)+(g.collapsed?' col':'')+(sel.has(id)?' sel':'')+(linkFrom===id?' lf':'')+(focus&&isFiltering()&&!focus.has(id)?' dim':'');
   el.style.width=g.w+'px'; el.style.height=(g.collapsed?40:g.h)+'px'; el.style.transform='translate('+g.x+'px,'+g.y+'px)';
   el.querySelector('.gt').textContent=g.text||'（未命名群組）'; el.querySelector('.cnt').textContent=n+' 項';
   const tg=el.querySelector('.tg'); tg.textContent=g.collapsed?'▸':'▾'; tg.setAttribute('aria-label',g.collapsed?'展開群組':'收合群組');
@@ -460,10 +460,10 @@ function inkD(pts,size,sp,last){
 }
 function parseInk(it){ try{ const d=JSON.parse(it.text); if(d&&Array.isArray(d.p)) return d }catch(e){} return {p:[],s:4,sp:1} }
 function mkDrawEl(id){ const e=document.createElementNS(NS,'path'); e.dataset.id=id; return e }
-function paintDraw(el,id,it){
+function paintDraw(el,id,it,focus){
   if(el._k!==it.text){ el._k=it.text; const d=parseInk(it); el.setAttribute('d',inkD(d.p.map(q=>[q[0],q[1],q[2]==null?.5:q[2]]),d.s||4,!!d.sp,true)); }
   el.style.fill=INK[it.color||0]||INK[0]; el.style.transform='translate('+it.x+'px,'+it.y+'px)';
-  el.setAttribute('class','ink'+(sel.has(id)?' sel':''));
+  el.setAttribute('class','ink'+(sel.has(id)?' sel':'')+(focus&&isFiltering()&&!focus.has(id)?' dim':''));
 }
 function focusSet(){
   if(sel.size!==1||selRel) return null; const id=[...sel][0]; const s=new Set([id]); let any=false;
@@ -471,10 +471,10 @@ function focusSet(){
   return any?s:null;
 }
 function renderBoard(){
-  const gl=$('#groups'), cl=$('#cards'), ik=$('#ink'), fs=focusSet(); const seen=new Set();
+  const gl=$('#groups'), cl=$('#cards'), ik=$('#ink'), fs=brightSet(); const seen=new Set();
   items.forEach((it,id)=>{ seen.add(id); let el=els.get(id);
     if(!el){ el=it.kind==='group'?mkGroupEl(id):it.kind==='draw'?mkDrawEl(id):mkNoteEl(id); els.set(id,el); (it.kind==='group'?gl:it.kind==='draw'?ik:cl).append(el); if(fresh===id&&it.kind!=='draw') el.classList.add('pop'); }
-    if(it.kind==='group') paintGroup(el,id,it); else if(it.kind==='draw') paintDraw(el,id,it); else paintNote(el,id,it,fs);
+    if(it.kind==='group') paintGroup(el,id,it,fs); else if(it.kind==='draw') paintDraw(el,id,it,fs); else paintNote(el,id,it,fs);
   });
   els.forEach((el,id)=>{ if(!seen.has(id)){el.remove();els.delete(id)} });
   fresh=null; $('#empty').style.display=items.size?'none':'flex'; drawLinks();
@@ -485,14 +485,14 @@ const svgEl=(n,a)=>{const e=document.createElementNS(NS,n); for(const k in a) e.
 function drawLinks(){
   const svg=$('#links'); svg.textContent='';
   if(tab!=='board') return;
-  const fs=focusSet(), fid=fs?[...sel][0]:null;
+  const fs=focusSet(), fid=fs?[...sel][0]:null, bs=isFiltering()?brightSet():null;
   rels.forEach((r,id)=>{
     const A=items.get(r.a), Bb=items.get(r.b); if(!A||!Bb) return;
     const VA=visOf(A), VB=visOf(Bb); if(VA===VB) return;
     const ra=rectOf(VA), rb=rectOf(VB);
     const ca={x:ra.x+ra.w/2,y:ra.y+ra.h/2}, cb={x:rb.x+rb.w/2,y:rb.y+rb.h/2};
     const p1=edgePt(ca,ra.w/2,ra.h/2,cb), p2=edgePt(cb,rb.w/2,rb.h/2,ca);
-    const on=selRel===id, dim=!!fs&&!(r.a===fid||r.b===fid);
+    const on=selRel===id, dim=bs?!(bs.has(r.a)&&bs.has(r.b)):(!!fs&&!(r.a===fid||r.b===fid));
     const d='M'+p1.x+' '+p1.y+' L'+p2.x+' '+p2.y;
     svg.append(svgEl('path',{d,class:'lk'+(on?' on':'')+(dim?' dim':'')}));
     const startDot=svgEl('circle',{cx:p1.x,cy:p1.y,r:4}); svg.append(startDot);
@@ -540,12 +540,90 @@ function fitAll(){
   const k=Math.max(K_MIN,Math.min(1.2,Math.min((r.width-pw*2)/(x1-x0||1),(r.height-pw*2)/(y1-y0||1))));
   view.k=k; view.x=(r.width-(x1-x0)*k)/2-x0*k; view.y=(r.height-(y1-y0)*k)/2-y0*k; applyView(); saveView();
 }
+let tvRaf=0;
+function tweenView(t,ms){
+  cancelAnimationFrame(tvRaf); zT=null;
+  if(reduceMotion()){ view.x=t.x; view.y=t.y; view.k=t.k; applyView(); saveView(); return }
+  const a={x:view.x,y:view.y,k:view.k}, t0=performance.now(); ms=ms||340;
+  const step=now=>{ const u=Math.min(1,(now-t0)/ms), e=1-Math.pow(1-u,3);
+    view.x=a.x+(t.x-a.x)*e; view.y=a.y+(t.y-a.y)*e; view.k=a.k+(t.k-a.k)*e; applyView();
+    if(u<1) tvRaf=requestAnimationFrame(step); else saveView() };
+  tvRaf=requestAnimationFrame(step);
+}
+function viewForRect(x0,y0,x1,y1,maxK,topPad){ // 讓矩形置中並放進畫面
+  const r=boardRect(), pw=50, tp=topPad||0, aw=r.width-pw*2, ah=r.height-pw*2-tp;
+  const k=Math.max(K_MIN,Math.min(maxK||1.2,Math.min(aw/((x1-x0)||1),ah/((y1-y0)||1))));
+  return {k,x:r.width/2-((x0+x1)/2)*k,y:(r.height+tp)/2-((y0+y1)/2)*k};
+}
+function pulse(id){ const el=els.get(id); if(!el) return; el.classList.remove('pulse'); void el.getBoundingClientRect&&el.getBoundingClientRect(); el.classList.add('pulse'); setTimeout(()=>el&&el.classList.remove('pulse'),2600) }
 function focusItem(id){
   let it=items.get(id); if(!it) return; it=visOf(it);
-  setTab('board'); const b=$('#board').getBoundingClientRect(), r=rectOf(it);
-  view.x=b.width/2-(r.x+r.w/2)*view.k; view.y=b.height/2-(r.y+r.h/2)*view.k; applyView(); saveView();
+  setTab('board'); const r=rectOf(it);
   sel=new Set([it.id]); selRel=null; renderAll();
+  const t=viewForRect(r.x,r.y,r.x+r.w,r.y+r.h,Math.max(.9,Math.min(1.2,view.k)),findOn?150:0);
+  tweenView(t); pulse(it.id);
 }
+/* =====================================================================
+   尋找與聚焦：東西很多時，用搜尋跳過去；或只留下選取項與它的關聯
+   ===================================================================== */
+let findOn=false, findQ='', findFilter='all', findAct=0, focusIds=null;
+function findMatches(){ // 回傳符合的 id 集合（含其群組），沒有條件時回傳 null
+  const q=findQ.trim().toLowerCase(); if(!q&&findFilter==='all') return null;
+  const tk=q.split(/\s+/).filter(Boolean), out=new Set();
+  items.forEach((it,id)=>{
+    if(it.kind==='draw') return;
+    let ok=true;
+    if(findFilter==='date') ok=it.kind==='note'&&!!it.due;
+    else if(findFilter==='urgent'){ const k=it.kind==='note'&&it.due&&!it.done&&cd(it); ok=!!(k&&k.urgent) }
+    else if(findFilter==='todo') ok=it.kind==='note'&&!it.done;
+    if(!ok) return;
+    if(tk.length){ const hay=((it.text||'')+' '+(it.urls||[]).join(' ')+' '+(it.due?fmtDue(it):'')).toLowerCase(); if(!tk.every(t=>hay.includes(t))) return }
+    out.add(id); if(it.parent) out.add(it.parent);
+  });
+  return out;
+}
+function findList(){ const m=findMatches(); if(!m) return []; return [...m].map(id=>items.get(id)).filter(Boolean).sort((a,b)=>(a.kind===b.kind?0:a.kind==='group'?-1:1)||(a.created-b.created)) }
+function brightSet(){
+  if(findOn){ const m=findMatches(); if(m) return m }
+  if(focusIds) return focusIds;
+  return focusSet();
+}
+const isFiltering=()=>(findOn&&!!findMatches())||!!focusIds;
+function paintFindList(){
+  if(!findOn) return; const box=$('#findList'), list=findList();
+  box.textContent=''; const m=findMatches();
+  $('#findCnt').textContent=m?('符合 '+list.length+' 項'):'輸入關鍵字，或選下方條件';
+  if(findAct>=list.length) findAct=Math.max(0,list.length-1);
+  list.slice(0,40).forEach((it,i)=>{
+    const par=it.parent&&items.get(it.parent);
+    const row=h('button',{class:'fr_'+(i===findAct?' act':''),onclick:()=>{ findAct=i; focusItem(it.id); paintFindList() }},
+      h('span',{class:'ic',text:it.kind==='group'?'▢':'📝'}),
+      h('span',{class:'tt',text:titleOf(it).slice(0,40)}),
+      h('span',{class:'mt',text:[par?'在「'+titleOf(par).slice(0,10)+'」':'',it.due?fmtDue(it):''].filter(Boolean).join('・')}));
+    box.append(row);
+  });
+  if(list.length>40) box.append(h('div',{class:'more',text:'還有 '+(list.length-40)+' 項，請縮小條件'}));
+  box._list=list;
+}
+function setFind(on){
+  findOn=on!==undefined?on:!findOn; const pop=$('#findPop'); pop.style.display=findOn?'flex':'none'; $('#bFind').classList.toggle('on',findOn);
+  if(findOn){ if(tab!=='board') setTab('board'); const inp=$('#findIn'); inp.value=findQ; paintFindList(); setTimeout(()=>inp.focus(),30) }
+  else{ findQ=''; findFilter='all'; findAct=0; document.querySelectorAll('#findPop .chipb').forEach(x=>x.classList.toggle('on',x.dataset.ff==='all')) }
+  renderAll();
+}
+function startFocus(){
+  const ids=[...sel]; if(!ids.length){ toast('先選取要聚焦的項目'); return }
+  const S=new Set();
+  ids.forEach(id=>{ const it=items.get(id); if(!it) return; S.add(id);
+    if(it.kind==='group') items.forEach(k=>{ if(k.parent===id) S.add(k.id) }); else if(it.parent) S.add(it.parent);
+    rels.forEach(r=>{ if(r.a===id) S.add(r.b); else if(r.b===id) S.add(r.a) }); });
+  [...S].forEach(id=>{ const it=items.get(id); if(it&&it.parent) S.add(it.parent) });
+  focusIds=S; $('#focusBar').style.display='flex'; $('#focusTx').textContent='聚焦中：'+S.size+' 項（選取項與它的關聯）';
+  let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9; S.forEach(id=>{ const it=items.get(id); if(!it||isHidden(it)) return; const r=rectOf(visOf(it)); x0=Math.min(x0,r.x);y0=Math.min(y0,r.y);x1=Math.max(x1,r.x+r.w);y1=Math.max(y1,r.y+r.h) });
+  if(x1>x0) tweenView(viewForRect(x0,y0,x1,y1,1.2,40)); renderAll();
+}
+function endFocus(){ if(!focusIds) return; focusIds=null; $('#focusBar').style.display='none'; renderAll() }
+function fitSelection(){ const T=[...sel].map(id=>items.get(id)).filter(Boolean); if(!T.length) return; let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9; T.forEach(it=>{ const r=rectOf(visOf(it)); x0=Math.min(x0,r.x);y0=Math.min(y0,r.y);x1=Math.max(x1,r.x+r.w);y1=Math.max(y1,r.y+r.h) }); tweenView(viewForRect(x0,y0,x1,y1,1.2,0)) }
 
 /* =====================================================================
    指標操作：拖曳、框選、平移、縮放、調整大小
@@ -914,9 +992,10 @@ function updateSel(){
   if(arr.length===1){
     const it=arr[0];
     if(it.kind==='draw'){
-      b('🎨 換色',()=>cycleColor(ids)); b('🗑 刪除筆跡',()=>deleteItems(ids),'danger');
+      b('🎯 定位',()=>fitSelection(),'','把畫面移到這裡'); b('🎨 換色',()=>cycleColor(ids)); b('🗑 刪除筆跡',()=>deleteItems(ids),'danger');
     }else if(it.kind==='group'){
       b('✎ 命名',()=>openEditor(it.id));
+      b('🎯 聚焦',startFocus,'','只留下這個群組，其他變暗並移到這裡（Shift+F）');
       b('🔗 關聯',()=>startLink(it.id));
       b(it.collapsed?'▸ 展開':'▾ 收合',()=>toggleCollapse(it.id));
       if(!it.collapsed){ b('⤢ 貼合內容',()=>fitGroup(it.id),'','框線縮到剛好包住內容'); b('▦ 整齊排列',()=>arrangeGroup(it.id),'','依群組寬度把便條排整齊，框線貼合內容'); }
@@ -925,6 +1004,7 @@ function updateSel(){
       b('🗑 刪除（含內容）',()=>deleteItems(ids),'danger');
     }else{
       b('✎ 編輯',()=>openEditor(it.id));
+      b('🎯 聚焦',startFocus,'','只留下這張和它的關聯，其他變暗並移到這裡（Shift+F）');
       b('🔗 關聯',()=>startLink(it.id));
       b('🌐 網址',()=>openEditor(it.id,'url'));
       b('🎨 換色',()=>cycleColor(ids));
@@ -934,6 +1014,7 @@ function updateSel(){
     }
   }else{
     bar.append(h('span',{class:'cntl',text:'已選 '+arr.length+' 項'}));
+    b('🎯 聚焦',startFocus,'','只留下選取的項目與它們的關聯，其他變暗（Shift+F）');
     if(notes.length>=2) b('▢ 群組',groupSelected,'','把選取的便條放進同一個群組（G）');
     if(alignTargets().length>=2) b('⫶ 對齊',()=>toggleAlignPop(),'','對齊與平均分佈');
     if(arr.length===2&&!arr.some(i=>i.kind==='draw')) b('🔗 關聯這兩項',()=>{ toggleRel(arr[0].id,arr[1].id); renderAll() });
@@ -1082,10 +1163,23 @@ function renderBanner(){
 }
 $('#banner').onclick=()=>setTab('rem');
 function renderAll(){
-  renderBoard(); if(tab==='list')renderList(); if(tab==='rem')renderRem(); renderBanner(); updateSel(); setStatus();
+  renderBoard(); if(tab==='list')renderList(); if(tab==='rem')renderRem(); renderBanner(); updateSel(); setStatus(); if(findOn) paintFindList();
   if(edId&&!items.has(edId)){ $('#modal').classList.remove('on'); edId=null; }
 }
 applyTheme(); applyBg(); paintPenBar();
+if(window.matchMedia&&matchMedia('(pointer:coarse)').matches) $('#capIn').placeholder='隨手記…';
+$('#bFind').onclick=()=>setFind();
+$('#findX').onclick=()=>setFind(false);
+$('#findIn').addEventListener('input',e=>{ findQ=e.target.value; findAct=0; paintFindList(); renderBoard() });
+$('#findIn').addEventListener('keydown',e=>{
+  const L=$('#findList')._list||[];
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){ e.preventDefault(); if(L.length){ findAct=(findAct+(e.key==='ArrowDown'?1:L.length-1))%L.length; paintFindList(); const a=document.querySelector('#findList .act'); if(a) a.scrollIntoView({block:'nearest'}) } }
+  else if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){ e.preventDefault(); if(L[findAct]){ focusItem(L[findAct].id); if(matchMedia('(pointer:coarse)').matches) $('#findIn').blur() } }
+  else if(e.key==='Escape'){ e.preventDefault(); e.stopPropagation(); setFind(false) }
+});
+document.querySelectorAll('#findPop .chipb').forEach(b=>b.onclick=()=>{ findFilter=b.dataset.ff; document.querySelectorAll('#findPop .chipb').forEach(x=>x.classList.toggle('on',x===b)); findAct=0; paintFindList(); renderBoard() });
+$('#findAll').onclick=()=>{ const L=$('#findList')._list||[]; if(!L.length){ fitAll(); return } let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9; L.forEach(it=>{ const r=rectOf(visOf(it)); x0=Math.min(x0,r.x);y0=Math.min(y0,r.y);x1=Math.max(x1,r.x+r.w);y1=Math.max(y1,r.y+r.h) }); tweenView(viewForRect(x0,y0,x1,y1,1.2,150)) };
+$('#focusEnd').onclick=endFocus;
 function setTab(t){
   if(t!=='board'&&penMode) togglePen(false);
   tab=t; document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));
@@ -1168,12 +1262,15 @@ document.addEventListener('keydown',e=>{
     if($('#dlg').classList.contains('on')){$('#dlg').classList.remove('on');return}
     if(edId){closeEditor();return}
     if(penMode){ togglePen(false); return }
+    if(findOn){ setFind(false); return }
+    if(focusIds){ endFocus(); return }
     $('#menu').classList.remove('on'); $('#datePop').classList.remove('on'); toggleAlignPop(false);
     if(linkFrom) setLinkFrom(null); if(multiMode){multiMode=false;$('#bMulti').classList.remove('on')}
     sel=new Set(); selRel=null; renderAll(); return;
   }
   if(typing||anyModal()) return;
   if(e.code==='Space'&&tab==='board'){ e.preventDefault(); if(!spaceDown){ spaceDown=true; $('#board').classList.add('space') } return }
+  if(mod&&k==='f'&&tab==='board'){ e.preventDefault(); setFind(true); return }
   if(mod&&k==='z'){ e.preventDefault(); e.shiftKey?redo():undo(); return }
   if(mod&&k==='y'){ e.preventDefault(); redo(); return }
   if(tab!=='board') { if(e.key==='/'){e.preventDefault();capIn.focus()} return }
@@ -1185,6 +1282,8 @@ document.addEventListener('keydown',e=>{
   }
   if(!e.altKey&&(k==='='||k==='+'||k==='-'||k==='_'||k==='0')){ e.preventDefault(); if(k==='0'){ const r=boardRect(); zoomTo(1,r.width/2,r.height/2) } else zoomCenter((k==='-'||k==='_')?1/1.2:1.2); return }
   if(mod) return;
+  if(k==='f'&&e.shiftKey){ e.preventDefault(); startFocus(); return }
+  if(k==='f'){ e.preventDefault(); setFind(true); return }
   if(k==='p'){ e.preventDefault(); togglePen(); return }
   if(penMode&&k==='e'){ e.preventDefault(); setPenTool(penTool==='eraser'?'pen':'eraser'); return }
   if(k==='g'){ e.preventDefault(); if(e.shiftKey){ const g=[...sel].map(i=>items.get(i)).find(i=>i&&i.kind==='group'); if(g) ungroup(g.id) } else groupSelected(); return }
@@ -1222,7 +1321,7 @@ window.addEventListener('beforeunload',()=>{ flushEd(); saveCache() });
    ===================================================================== */
 function showHelp(){
   const rows=[['Enter','記下一則（輸入框）'],['Shift+點選','多選；Shift+拖曳空白處＝框選'],['G','把選取的便條群組'],['Shift+G','解散選取的群組'],['L','為選取的項目建立關聯'],
-    ['Delete','刪除選取（可復原）'],['Ctrl+Z / Ctrl+Shift+Z','復原／重做'],['Ctrl+A','全選'],['/ 或 N','跳到輸入框'],['Esc','取消選取、關閉視窗'],['滾輪','縮放白板（選單可改成平移；Ctrl＋滾輪永遠是縮放）'],['+ / − / 0','放大／縮小／回到 100%'],['空白鍵＋拖曳、滑鼠中鍵','移動畫面（畫筆模式也能用）'],['P','開關畫筆'],['E','畫筆模式中切換橡皮擦'],['對齊','選兩個以上項目 → 工具列「對齊」'],['雙指','縮放與移動（手機）']];
+    ['Delete','刪除選取（可復原）'],['Ctrl+Z / Ctrl+Shift+Z','復原／重做'],['Ctrl+A','全選'],['/ 或 N','跳到輸入框'],['Esc','取消選取、關閉視窗'],['滾輪','縮放白板（選單可改成平移；Ctrl＋滾輪永遠是縮放）'],['+ / − / 0','放大／縮小／回到 100%'],['空白鍵＋拖曳、滑鼠中鍵','移動畫面（畫筆模式也能用）'],['F / Ctrl+F','尋找：搜尋後點結果會跳過去，其餘變暗'],['Shift+F','聚焦選取項（其餘變暗、畫面移過去）'],['P','開關畫筆'],['E','畫筆模式中切換橡皮擦'],['對齊','選兩個以上項目 → 工具列「對齊」'],['雙指','縮放與移動（手機）']];
   const g=h('div',{class:'keys'}); rows.forEach(([k,d])=>{ g.append(h('span',{},h('kbd',{text:k})),h('span',{text:d})) });
   dialog({title:'快捷鍵與手勢',input:false,ok:'知道了',body:g,onOk:()=>{}});
 }
@@ -1244,7 +1343,7 @@ document.addEventListener('pointerdown',e=>{ if(!e.target.closest('#menu,#menuBt
 function exportJson(){
   const data={exported:new Date().toISOString(),items:[...items.values()].map(toRowI),relations:[...rels.values()].map(toRowR)};
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
-  a.download='suishou-backup-'+ymd(new Date())+'.json'; document.body.append(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500);
+  a.download='whiteboard-backup-'+ymd(new Date())+'.json'; document.body.append(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500);
 }
 function showAuth(note){
   const box=$('#authBox'); box.textContent=''; $('#auth').classList.add('on');
