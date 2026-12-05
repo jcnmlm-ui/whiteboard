@@ -104,19 +104,33 @@ let sel=new Set(), selRel=null, linkFrom=null, multiMode=false;
 let tab='board', filter='all', edId=null, zTop=1, fresh=null;
 let view={x:40,y:40,k:1};
 const els=new Map();
+/* ---------- 外觀：日夜主題、白板背景 ---------- */
+let theme=LS.get('sh.theme')||'auto', boardBg=LS.get('sh.bg')||'dots';
+const THEME_NAMES={auto:'跟隨系統',light:'日間',dark:'夜間'}, BG_NAMES={dots:'點點',grid:'方格',plain:'空白'};
+function applyTheme(){
+  const r=document.documentElement; if(theme==='auto') r.removeAttribute('data-theme'); else r.setAttribute('data-theme',theme);
+  const dark=theme==='dark'||(theme==='auto'&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches);
+  const m=document.querySelector('meta[name=theme-color]'); if(m) m.setAttribute('content',dark?'#252320':'#3d6b5e');
+  const b=document.getElementById('themeBtn'); if(b){ b.textContent=theme==='auto'?'🌓':(theme==='dark'?'🌙':'☀️'); b.title='外觀：'+THEME_NAMES[theme]+'（點一下切換）'; b.setAttribute('aria-label','外觀：'+THEME_NAMES[theme]); }
+}
+document.getElementById('themeBtn').onclick=()=>cycleTheme();
+function setTheme(t){ theme=t; LS.set('sh.theme',t); applyTheme() }
+function cycleTheme(){ const o=['auto','light','dark']; setTheme(o[(o.indexOf(theme)+1)%3]); toast('外觀：'+THEME_NAMES[theme]) }
+function applyBg(){ const b=document.getElementById('board'); if(b) b.setAttribute('data-bg',boardBg) }
+function cycleBg(){ const o=['dots','grid','plain']; boardBg=o[(o.indexOf(boardBg)+1)%3]; LS.set('sh.bg',boardBg); applyBg(); toast('白板背景：'+BG_NAMES[boardBg]) }
 const PAD=14, HEAD=36;
 let B=null, uid=null, localMode=true;
 
 /* ---------- 資料 ↔ 資料庫列 ---------- */
 function toRowI(it){
-  return {id:it.id,kind:it.kind,text:it.text||'',x:it.x,y:it.y,w:it.w,h:it.kind==='group'?it.h:null,color:it.color||0,z:it.z||0,
+  return {id:it.id,kind:it.kind,text:it.text||'',x:it.x,y:it.y,w:it.w,h:it.kind==='note'?null:it.h,color:it.color||0,z:it.z||0,
     parent_id:it.parent||null,collapsed:!!it.collapsed,
     due:it.due?it.due.slice(0,10):null,due_time:(it.due&&it.due.length>10)?it.due.slice(11,16):null,
     remind_min:it.remind==null?0:it.remind,done:!!it.done,urls:it.urls||[],image_path:it.img||null,created_at:new Date(it.created||Date.now()).toISOString()};
 }
 function fromRowI(r){
   let due=''; if(r.due){due=String(r.due).slice(0,10); if(r.due_time) due+='T'+String(r.due_time).slice(0,5);}
-  return {id:r.id,kind:r.kind==='group'?'group':'note',text:r.text||'',x:+r.x||0,y:+r.y||0,w:+r.w||200,h:r.h==null?null:+r.h,color:r.color||0,z:r.z||0,
+  return {id:r.id,kind:r.kind==='group'?'group':(r.kind==='draw'?'draw':'note'),text:r.text||'',x:+r.x||0,y:+r.y||0,w:+r.w||200,h:r.h==null?null:+r.h,color:r.color||0,z:r.z||0,
     parent:r.parent_id||null,collapsed:!!r.collapsed,due,remind:r.remind_min==null?0:r.remind_min,done:!!r.done,
     urls:Array.isArray(r.urls)?r.urls:[],img:r.image_path||'',created:r.created_at?Date.parse(r.created_at):Date.now()};
 }
@@ -124,9 +138,9 @@ const toRowR=r=>({id:r.id,a:r.a,b:r.b,label:r.label||'',directed:!!r.directed,cr
 const fromRowR=r=>({id:r.id,a:r.a,b:r.b,label:r.label||'',directed:!!r.directed,created:r.created_at?Date.parse(r.created_at):Date.now()});
 
 /* ---------- 版面輔助 ---------- */
-const hOf=id=>{const e=els.get(id);const v=e&&e.offsetHeight;return v||80};
+const hOf=id=>{const it=items.get(id); if(it&&it.kind==='draw') return it.h||10; const e=els.get(id);const v=e&&e.offsetHeight;return v||80};
 function abs(n){ if(n.parent){const p=items.get(n.parent); if(p) return {x:p.x+n.x,y:p.y+n.y}} return {x:n.x,y:n.y} }
-function rectOf(it){ if(it.kind==='group') return {x:it.x,y:it.y,w:it.w,h:it.collapsed?40:it.h}; const a=abs(it); return {x:a.x,y:a.y,w:it.w,h:hOf(it.id)} }
+function rectOf(it){ if(it.kind==='draw') return {x:it.x,y:it.y,w:it.w,h:it.h||10}; if(it.kind==='group') return {x:it.x,y:it.y,w:it.w,h:it.collapsed?40:it.h}; const a=abs(it); return {x:a.x,y:a.y,w:it.w,h:hOf(it.id)} }
 function isHidden(it){ if(it.kind==='note'&&it.parent){const p=items.get(it.parent); return !!(p&&p.collapsed)} return false }
 function visOf(it){ if(it.kind==='note'&&it.parent){const p=items.get(it.parent); if(p&&p.collapsed) return p} return it }
 const kids=gid=>[...items.values()].filter(n=>n.parent===gid);
@@ -193,7 +207,8 @@ async function flush(){
     if(pendCount()) flushSoon(300);
   }catch(e){
     console.warn('sync failed',e); online=false; flushing=false; setStatus(); flushSoon(8000);
-    if(e&&(e.code==='42501'||e.status===403)) toast('沒有寫入權限：請確認登入的 Email 已加入白名單',{ms:6000});
+    if(e&&e.code==='23514') toast('資料庫還沒升級，畫筆筆跡無法同步：請在 Supabase 執行 supabase/upgrade_draw.sql',{ms:9000});
+    else if(e&&(e.code==='42501'||e.status===403)) toast('沒有寫入權限：請確認登入的 Email 已加入白名單',{ms:6000});
   }
 }
 function setStatus(){
@@ -430,16 +445,36 @@ function paintGroup(el,id,g){
 }
 function mkNoteEl(id){ return h('div',{class:'card','data-id':id},h('img',{class:'im',alt:'',draggable:'false'}),h('div',{class:'tx'}),h('div',{class:'urls'}),h('div',{class:'due'}),h('div',{class:'rs'})) }
 function mkGroupEl(id){ return h('div',{class:'group','data-id':id},h('div',{class:'ghead'},h('button',{class:'tg','data-act':'toggle'}),h('span',{class:'gt'}),h('span',{class:'cnt'})),h('div',{class:'rs'})) }
+/* ---------- 畫筆筆跡（kind='draw'；點的座標存在 text 的 JSON，相對於項目的 x,y） ---------- */
+const INK=['var(--ink)','#d9482f','#e08a1e','#2f8f5b','#2f6fb5','#8a4fb8'];
+const INK_NAMES=['墨色（隨日夜變色）','紅','橘','綠','藍','紫'];
+function pathFromStroke(st){
+  if(!st.length) return '';
+  const d=['M',st[0][0].toFixed(1),st[0][1].toFixed(1),'Q'];
+  for(let i=0;i<st.length;i++){ const a=st[i], b=st[(i+1)%st.length]; d.push(a[0].toFixed(1),a[1].toFixed(1),((a[0]+b[0])/2).toFixed(1),((a[1]+b[1])/2).toFixed(1)); }
+  d.push('Z'); return d.join(' ');
+}
+function inkD(pts,size,sp,last){
+  if(!window.PF) return '';
+  return pathFromStroke(PF.getStroke(pts,{size,thinning:.55,smoothing:.55,streamline:.45,simulatePressure:sp,last:last!==false}));
+}
+function parseInk(it){ try{ const d=JSON.parse(it.text); if(d&&Array.isArray(d.p)) return d }catch(e){} return {p:[],s:4,sp:1} }
+function mkDrawEl(id){ const e=document.createElementNS(NS,'path'); e.dataset.id=id; return e }
+function paintDraw(el,id,it){
+  if(el._k!==it.text){ el._k=it.text; const d=parseInk(it); el.setAttribute('d',inkD(d.p.map(q=>[q[0],q[1],q[2]==null?.5:q[2]]),d.s||4,!!d.sp,true)); }
+  el.style.fill=INK[it.color||0]||INK[0]; el.style.transform='translate('+it.x+'px,'+it.y+'px)';
+  el.setAttribute('class','ink'+(sel.has(id)?' sel':''));
+}
 function focusSet(){
   if(sel.size!==1||selRel) return null; const id=[...sel][0]; const s=new Set([id]); let any=false;
   rels.forEach(r=>{ if(r.a===id){s.add(r.b);any=true} else if(r.b===id){s.add(r.a);any=true} });
   return any?s:null;
 }
 function renderBoard(){
-  const gl=$('#groups'), cl=$('#cards'), fs=focusSet(); const seen=new Set();
+  const gl=$('#groups'), cl=$('#cards'), ik=$('#ink'), fs=focusSet(); const seen=new Set();
   items.forEach((it,id)=>{ seen.add(id); let el=els.get(id);
-    if(!el){ el=it.kind==='group'?mkGroupEl(id):mkNoteEl(id); els.set(id,el); (it.kind==='group'?gl:cl).append(el); if(fresh===id) el.classList.add('pop'); }
-    if(it.kind==='group') paintGroup(el,id,it); else paintNote(el,id,it,fs);
+    if(!el){ el=it.kind==='group'?mkGroupEl(id):it.kind==='draw'?mkDrawEl(id):mkNoteEl(id); els.set(id,el); (it.kind==='group'?gl:it.kind==='draw'?ik:cl).append(el); if(fresh===id&&it.kind!=='draw') el.classList.add('pop'); }
+    if(it.kind==='group') paintGroup(el,id,it); else if(it.kind==='draw') paintDraw(el,id,it); else paintNote(el,id,it,fs);
   });
   els.forEach((el,id)=>{ if(!seen.has(id)){el.remove();els.delete(id)} });
   fresh=null; $('#empty').style.display=items.size?'none':'flex'; drawLinks();
@@ -475,18 +510,34 @@ let linkRaf=0; function drawLinksSoon(){ if(linkRaf) return; linkRaf=requestAnim
 function applyView(){
   $('#world').style.transform='translate('+view.x+'px,'+view.y+'px) scale('+view.k+')';
   const b=$('#board'), s=24*view.k; b.style.backgroundSize=s+'px '+s+'px'; b.style.backgroundPosition=view.x+'px '+view.y+'px';
+  const zp=$('#zPct'); if(zp) zp.textContent=Math.round(view.k*100)+'%';
 }
 let vsT=null; function saveView(){clearTimeout(vsT);vsT=setTimeout(()=>LS.set('sh.view',JSON.stringify(view)),300)}
-function zoomAt(f,cx,cy){
-  const nk=Math.max(.2,Math.min(2.5,view.k*f)); const wx=(cx-view.x)/view.k, wy=(cy-view.y)/view.k;
-  view.k=nk; view.x=cx-wx*nk; view.y=cy-wy*nk; applyView(); saveView();
+const K_MIN=.1, K_MAX=4, clampK=k=>Math.max(K_MIN,Math.min(K_MAX,k));
+function setK(nk,cx,cy){ const wx=(cx-view.x)/view.k, wy=(cy-view.y)/view.k; view.k=nk; view.x=cx-wx*nk; view.y=cy-wy*nk; applyView(); }
+function zoomAt(f,cx,cy){ setK(clampK(view.k*f),cx,cy); saveView(); }
+/* 平滑縮放：目標倍率累積，每個畫面逐步靠近，滾輪每一格只縮約 15%，連續滾動也不會跳段 */
+let zT=null, zRaf=0;
+const reduceMotion=()=>window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+function zoomTo(k,cx,cy){
+  k=clampK(k); if(reduceMotion()){ setK(k,cx,cy); saveView(); return }
+  zT={k,cx,cy}; if(!zRaf) zRaf=requestAnimationFrame(zStep);
 }
+function zStep(){
+  zRaf=0; if(!zT) return; const t=zT;
+  let nk=view.k*Math.pow(t.k/view.k,.3);
+  if(Math.abs(Math.log(t.k/nk))<.002){ nk=t.k; zT=null }
+  setK(nk,t.cx,t.cy);
+  if(zT) zRaf=requestAnimationFrame(zStep); else saveView();
+}
+function zoomBy(f,cx,cy){ zoomTo((zT?zT.k:view.k)*f,cx,cy) }
+function zoomCenter(f){ const r=boardRect(); zoomBy(f,r.width/2,r.height/2) }
 function fitAll(){
   let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9,n=0;
   items.forEach(it=>{ if(isHidden(it)) return; const r=rectOf(it); n++; x0=Math.min(x0,r.x);y0=Math.min(y0,r.y);x1=Math.max(x1,r.x+r.w);y1=Math.max(y1,r.y+r.h) });
   if(!n){view={x:40,y:40,k:1};applyView();return}
   const r=$('#board').getBoundingClientRect(), pw=60;
-  const k=Math.max(.2,Math.min(1.2,Math.min((r.width-pw*2)/(x1-x0||1),(r.height-pw*2)/(y1-y0||1))));
+  const k=Math.max(K_MIN,Math.min(1.2,Math.min((r.width-pw*2)/(x1-x0||1),(r.height-pw*2)/(y1-y0||1))));
   view.k=k; view.x=(r.width-(x1-x0)*k)/2-x0*k; view.y=(r.height-(y1-y0)*k)/2-y0*k; applyView(); saveView();
 }
 function focusItem(id){
@@ -500,6 +551,7 @@ function focusItem(id){
    指標操作：拖曳、框選、平移、縮放、調整大小
    ===================================================================== */
 const board=$('#board'), ptrs=new Map();
+let penMode=false, penTool='pen', penColor=+(LS.get('sh.penColor')||0)||0, penSize=+(LS.get('sh.penSize')||4)||4, spaceDown=false;
 let mode='', D=null, pinch=null, downT=null, moved=false, downPt=null, downMods={}, dragging=false, needRender=false;
 
 function findDropGroup(cx,cy,excl){
@@ -537,7 +589,7 @@ function commitMove(dx,dy){
   restoreDrag(); const joined=[], left=[];
   tx('移動',()=>{
     D.M.forEach(m=>{ const it=items.get(m.id); if(!it) return; touch('item',m.id);
-      if(it.kind==='group'){ it.x=Math.round(m.ax+dx); it.y=Math.round(m.ay+dy); return }
+      if(it.kind==='group'||it.kind==='draw'){ it.x=Math.round(m.ax+dx); it.y=Math.round(m.ay+dy); return }
       const nx=m.ax+dx, ny=m.ay+dy, p0=it.parent; it.z=++zTop; it.parent=null; it.x=nx; it.y=ny;
       const g=findDropGroup(nx+it.w/2,ny+hOf(it.id)/2,D.mg);
       if(g) setParent(it,g.id); else { it.x=Math.round(nx); it.y=Math.round(ny); }
@@ -550,19 +602,30 @@ function commitMove(dx,dy){
 function boardRect(){return board.getBoundingClientRect()}
 function toWorld(cx,cy){const r=boardRect();return {x:(cx-r.left-view.x)/view.k,y:(cy-r.top-view.y)/view.k}}
 
+board.addEventListener('dragstart',e=>e.preventDefault());
 board.addEventListener('pointerdown',e=>{
-  if(e.target.closest('.ui,#hint')) return; if(e.button>0) return;
+  if(penMode||e.button===1){ try{ const sl=getSelection(); if(sl&&sl.rangeCount) sl.removeAllRanges() }catch(_){} }
+  if(e.target.closest('.ui,#hint')) return; if(e.button>1) return;
+  if(e.button===1) e.preventDefault();
   try{board.setPointerCapture(e.pointerId)}catch(_){}
   ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
   if(ptrs.size===1){
     downT=e.target; moved=false; downPt={x:e.clientX,y:e.clientY}; downMods={multi:e.shiftKey||e.ctrlKey||e.metaKey||multiMode,shift:e.shiftKey};
     const itEl=e.target.closest('[data-id]'), rsEl=e.target.closest('.rs');
-    if(itEl&&rsEl){ const id=itEl.dataset.id,it=items.get(id); mode='resize'; D={id,w0:it.w,h0:it.h}; }
+    if(penMode&&e.button===0&&!spaceDown){
+      moved=true; const w=toWorld(e.clientX,e.clientY);
+      if(penTool==='eraser'){ mode='erase'; D={del:new Set(),last:w}; eraseAt(w); }
+      else{ mode='pen'; D={pts:[[w.x,w.y,e.pointerType==='pen'?(e.pressure||.5):.5]],sp:e.pointerType!=='pen'}; liveDraw(); }
+    }
+    else if(e.button===1||spaceDown){ mode='pan'; moved=true; D={vx:view.x,vy:view.y}; zT=null; }
+    else if(itEl&&rsEl){ const id=itEl.dataset.id,it=items.get(id); mode='resize'; D={id,w0:it.w,h0:it.h};
+      if(it.kind==='group') D.kids=kids(id).map(n=>({id:n.id,x0:n.x,y0:n.y,w:n.w,h:hOf(n.id)})); }
     else if(itEl){ mode='drag'; D={id:itEl.dataset.id}; }
     else if(e.shiftKey||multiMode){ mode='marq'; D={base:new Set(downMods.multi&&(e.shiftKey||multiMode)?sel:[])}; }
     else{ mode='pan'; D={vx:view.x,vy:view.y}; }
   }else if(ptrs.size===2){
     if(mode==='drag'&&D&&D.M){ restoreDrag(); dragging=false; renderBoard(); }
+    if(mode==='pen'||mode==='erase') cancelInk();
     if(mode==='marq') $('#marq').style.display='none';
     const a=[...ptrs.values()], r=boardRect();
     mode='pinch'; moved=true; D=null;
@@ -573,10 +636,19 @@ board.addEventListener('pointermove',e=>{
   const p=ptrs.get(e.pointerId); if(!p) return; p.x=e.clientX; p.y=e.clientY;
   if(mode==='pinch'&&ptrs.size>=2){
     const a=[...ptrs.values()], r=boardRect(), d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y)||1;
-    const nk=Math.max(.2,Math.min(2.5,pinch.k*d/pinch.d)), wx=(pinch.cx-pinch.vx)/pinch.k, wy=(pinch.cy-pinch.vy)/pinch.k;
+    const nk=clampK(pinch.k*d/pinch.d), wx=(pinch.cx-pinch.vx)/pinch.k, wy=(pinch.cy-pinch.vy)/pinch.k;
     const cx=(a[0].x+a[1].x)/2-r.left, cy=(a[0].y+a[1].y)/2-r.top;
     view.k=nk; view.x=cx-wx*nk; view.y=cy-wy*nk; applyView(); return;
   }
+  if(ptrs.size===1&&mode==='pen'){
+    const evs=(e.getCoalescedEvents&&e.getCoalescedEvents())||[e]; let add=false;
+    evs.forEach(ev=>{ const w=toWorld(ev.clientX,ev.clientY), L=D.pts[D.pts.length-1];
+      if(Math.hypot(w.x-L[0],w.y-L[1])*view.k>=1.2){ D.pts.push([w.x,w.y,e.pointerType==='pen'?(ev.pressure||.5):.5]); add=true } });
+    if(add) liveDraw(); return;
+  }
+  if(ptrs.size===1&&mode==='erase'){
+    const w=toWorld(e.clientX,e.clientY), L=D.last||w, n=Math.max(1,Math.ceil(Math.hypot(w.x-L.x,w.y-L.y)*view.k/6));
+    for(let i=1;i<=n;i++) eraseAt({x:L.x+(w.x-L.x)*i/n,y:L.y+(w.y-L.y)*i/n}); D.last=w; return }
   if(ptrs.size!==1||!downPt||!mode) return;
   const dxs=e.clientX-downPt.x, dys=e.clientY-downPt.y;
   if(!moved&&Math.hypot(dxs,dys)>5){
@@ -589,8 +661,13 @@ board.addEventListener('pointermove',e=>{
   if(!moved) return;
   if(mode==='drag'){ D.dx=dxs/view.k; D.dy=dys/view.k; applyDrag(D.dx,D.dy); }
   else if(mode==='resize'){
-    const it=items.get(D.id); it.w=Math.max(110,Math.min(900,Math.round(D.w0+dxs/view.k)));
-    if(it.kind==='group') it.h=Math.max(90,Math.round(D.h0+dys/view.k));
+    const it=items.get(D.id);
+    if(it.kind==='group'){
+      // 縮小時框線會把裡面的便條往內推（最小不會小於最大那張便條）；放大時便條維持原位
+      const mw=Math.max(110,...D.kids.map(c=>c.w+2*PAD)), mh=Math.max(90,...D.kids.map(c=>c.h+HEAD+2*PAD));
+      it.w=Math.max(mw,Math.min(2400,Math.round(D.w0+dxs/view.k))); it.h=Math.max(mh,Math.min(2400,Math.round(D.h0+dys/view.k)));
+      D.kids.forEach(c=>{ const n=items.get(c.id); if(!n) return; n.x=Math.max(PAD,Math.min(c.x0,it.w-PAD-c.w)); n.y=Math.max(HEAD+PAD,Math.min(c.y0,it.h-PAD-c.h)); placeEl(c.id) });
+    }else it.w=Math.max(110,Math.min(900,Math.round(D.w0+dxs/view.k)));
     paintDirty(D.id); drawLinksSoon();
   }
   else if(mode==='marq'){
@@ -616,25 +693,175 @@ function endPtr(e,cancel){
     else if(!cancel) tapItem(D.id,downT);
   }else if(m==='resize'){
     const it=items.get(D.id);
-    if(moved&&it){ const w=it.w,hh=it.h; it.w=D.w0; it.h=D.h0; if(cancel) renderBoard(); else tx('調整大小',()=>{ touch('item',D.id); it.w=w; if(it.kind==='group') it.h=hh; }); }
+    if(moved&&it){
+      let w=it.w,hh=it.h; const fin=(D.kids||[]).map(c=>{const n=items.get(c.id);return n?[c.id,n.x,n.y]:null}).filter(Boolean);
+      it.w=D.w0; it.h=D.h0; (D.kids||[]).forEach(c=>{ const n=items.get(c.id); if(n){n.x=c.x0;n.y=c.y0} });
+      if(cancel) renderBoard();
+      else{
+        let reflowed=false;
+        if(it.kind==='group'&&D.kids&&D.kids.length>1){
+          const before=D.kids.map(c=>({id:c.id,x:c.x0,y:c.y0,w:c.w,h:c.h})), after=D.kids.map(c=>{ const f=fin.find(q=>q[0]===c.id); return {id:c.id,x:f?f[1]:c.x0,y:f?f[2]:c.y0,w:c.w,h:c.h} });
+          if(anyOverlap(after)&&!anyOverlap(before)){ const L=flowLayout(before,w); fin.length=0; L.pos.forEach(q=>fin.push(q)); hh=Math.max(hh,L.H); w=Math.max(w,L.W); reflowed=true }
+        }
+        tx('調整大小',()=>{ touch('item',D.id); it.w=w; if(it.kind==='group') it.h=hh;
+          fin.forEach(([id,x,y])=>{ const n=items.get(id); if(n&&(n.x!==x||n.y!==y)){ touch('item',id); n.x=x; n.y=y } }); });
+        if(reflowed) toast('空間不夠，已自動整齊排列',{action:'復原',fn:undo});
+      }
+    }
   }else if(m==='marq'){
     $('#marq').style.display='none'; if(!moved&&!cancel) tapBg(downT); else { renderBoard(); updateSel(); }
   }else if(m==='pan'){ if(!moved&&!cancel) tapBg(downT); saveView(); }
+  else if(m==='pen'){ finishStroke(cancel) }
+  else if(m==='erase'){ finishErase(cancel) }
   else if(m==='pinch') saveView();
   dragging=false; D=null; if(needRender){needRender=false;renderAll()}
 }
 board.addEventListener('pointerup',e=>endPtr(e,false));
 board.addEventListener('pointercancel',e=>endPtr(e,true));
+let wheelMode=LS.get('sh.wheel')||'zoom';   // zoom：滾輪縮放（Shift+滾輪橫移）；pan：滾輪平移（Ctrl+滾輪縮放）
 board.addEventListener('wheel',e=>{
   e.preventDefault(); const r=boardRect();
-  if(e.ctrlKey||e.metaKey) zoomAt(Math.exp(-e.deltaY*0.01),e.clientX-r.left,e.clientY-r.top);
-  else{ view.x-=e.shiftKey?e.deltaY:e.deltaX; view.y-=e.shiftKey?0:e.deltaY; applyView(); saveView(); }
+  let dy=e.deltaY, dx=e.deltaX; if(e.deltaMode===1){dy*=33;dx*=33} else if(e.deltaMode===2){dy*=300;dx*=300}
+  const pinchLike=e.ctrlKey||e.metaKey;
+  const wantZoom=pinchLike?true:(wheelMode==='zoom'&&!e.shiftKey&&!dx);
+  if(wantZoom){
+    const a=Math.abs(dy); if(!a) return;
+    const f=a>=40?Math.exp(-Math.sign(dy)*Math.min(a,120)*.0016):Math.exp(-dy*(pinchLike?.012:.004));
+    zoomBy(f,e.clientX-r.left,e.clientY-r.top);
+  }else{ zT=null; view.x-=e.shiftKey&&!dx?dy:dx; view.y-=e.shiftKey&&!dx?0:dy; applyView(); saveView(); }
 },{passive:false});
-$('#zIn').onclick=()=>{const r=boardRect();zoomAt(1.25,r.width/2,r.height/2)};
-$('#zOut').onclick=()=>{const r=boardRect();zoomAt(.8,r.width/2,r.height/2)};
+$('#zIn').onclick=()=>zoomCenter(1.2);
+$('#zOut').onclick=()=>zoomCenter(1/1.2);
+$('#zPct').onclick=()=>{ const r=boardRect(); zoomTo(1,r.width/2,r.height/2) };
+$('#zPct').title='回到 100%（0）';
 $('#zFit').onclick=fitAll;
 $('#bUndo').onclick=undo; $('#bRedo').onclick=redo; $('#bGroup').onclick=newEmptyGroup;
 $('#bMulti').onclick=()=>{ multiMode=!multiMode; $('#bMulti').classList.toggle('on',multiMode); toast(multiMode?'多選模式：點卡片加入／取消，拖曳空白處框選；兩指可平移縮放':'已關閉多選模式'); };
+
+/* =====================================================================
+   畫筆（perfect-freehand，MIT）
+   ===================================================================== */
+function liveEl(){ let e=$('#inkLive'); if(!e){ e=document.createElementNS(NS,'path'); e.id='inkLive'; $('#ink').append(e) } return e }
+function liveDraw(){ const e=liveEl(); e.style.fill=INK[penColor]||INK[0]; e.setAttribute('d',inkD(D.pts,penSize,D.sp,false)); }
+function cancelInk(){ const e=$('#inkLive'); if(e) e.remove(); if(D&&D.del) D.del.forEach(id=>{const el=els.get(id); if(el) el.classList.remove('erasing')}); D=null; mode=''; }
+function finishStroke(cancel){
+  const e=$('#inkLive'); if(e) e.remove();
+  const pts=D&&D.pts; if(cancel||!pts||!pts.length) return;
+  const pad=Math.ceil(penSize)+2; let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
+  pts.forEach(p=>{ x0=Math.min(x0,p[0]);y0=Math.min(y0,p[1]);x1=Math.max(x1,p[0]);y1=Math.max(y1,p[1]) });
+  const ox=Math.round(x0-pad), oy=Math.round(y0-pad);
+  const data={p:pts.map(p=>D.sp?[+(p[0]-ox).toFixed(1),+(p[1]-oy).toFixed(1)]:[+(p[0]-ox).toFixed(1),+(p[1]-oy).toFixed(1),+(+p[2]).toFixed(2)]),s:penSize,sp:D.sp?1:0};
+  const it={id:uuid(),kind:'draw',text:JSON.stringify(data),x:ox,y:oy,w:Math.ceil(x1-x0+pad*2),h:Math.ceil(y1-y0+pad*2),color:penColor,z:++zTop,
+    parent:null,collapsed:false,due:'',remind:0,done:false,urls:[],img:'',created:Date.now()};
+  tx('畫筆',()=>put('item',it)); renderAll();
+}
+function segDist(px,py,ax,ay,bx,by){ const dx=bx-ax, dy=by-ay, l=dx*dx+dy*dy; let t=l?((px-ax)*dx+(py-ay)*dy)/l:0; t=Math.max(0,Math.min(1,t)); return Math.hypot(px-(ax+t*dx),py-(ay+t*dy)) }
+function eraseAt(w){
+  const r=9/view.k;
+  items.forEach((it,id)=>{ if(it.kind!=='draw'||D.del.has(id)) return;
+    if(w.x<it.x-r||w.x>it.x+it.w+r||w.y<it.y-r||w.y>it.y+it.h+r) return;
+    const d=parseInk(it), P=d.p, rr=r+(d.s||4)/2; let hit=false;
+    for(let i=0;i<P.length&&!hit;i++){ const a=P[i], b=P[i+1]||a; if(segDist(w.x-it.x,w.y-it.y,a[0],a[1],b[0],b[1])<=rr) hit=true }
+    if(hit){ D.del.add(id); const el=els.get(id); if(el) el.classList.add('erasing') } });
+}
+function finishErase(cancel){
+  const ids=D&&D.del?[...D.del]:[]; ids.forEach(id=>{const el=els.get(id); if(el) el.classList.remove('erasing')});
+  if(cancel||!ids.length) return;
+  tx('擦除筆跡',()=>ids.forEach(id=>removeItemTx(id)));
+  sel=new Set([...sel].filter(i=>items.has(i))); renderAll();
+}
+function togglePen(on){
+  penMode=on==null?!penMode:!!on; if(penMode){ sel=new Set(); selRel=null; setLinkFrom(null); multiMode=false; $('#bMulti').classList.remove('on'); renderAll() }
+  $('#bPen').classList.toggle('on',penMode); $('#board').classList.toggle('pen',penMode); $('#board').classList.toggle('erasing',penMode&&penTool==='eraser'); paintPenBar();
+  if(penMode) toast('畫筆：直接在白板上畫。移動畫面：按住空白鍵拖曳、滑鼠中鍵、或雙指',{ms:4500});
+}
+function setPenTool(t){ penTool=t; $('#board').classList.toggle('erasing',penMode&&t==='eraser'); paintPenBar() }
+function paintPenBar(){
+  const bar=$('#penBar'); bar.textContent=''; bar.style.display=penMode?'flex':'none'; if(!penMode) return;
+  const tb=(txt,on,fn,title)=>h('button',{class:'pb'+(on?' on':''),text:txt,title:title||'',onclick:fn});
+  bar.append(tb('✏ 筆',penTool==='pen',()=>setPenTool('pen'),'畫筆（P）'),tb('⌫ 橡皮擦',penTool==='eraser',()=>setPenTool('eraser'),'橡皮擦：滑過筆跡就擦掉（E）'));
+  if(penTool==='pen'){
+    const cs=h('span',{class:'cols'}); INK.forEach((c,i)=>cs.append(h('button',{class:'dot'+(penColor===i?' on':''),style:'background:'+c,title:INK_NAMES[i],'aria-label':INK_NAMES[i],onclick:()=>{penColor=i;LS.set('sh.penColor',i);paintPenBar()}}))); bar.append(cs);
+    const ss=h('span',{class:'sizes'}); [[2.5,'細'],[4,'中'],[8,'粗']].forEach(([v,t])=>ss.append(h('button',{class:'pb'+(penSize===v?' on':''),text:t,onclick:()=>{penSize=v;LS.set('sh.penSize',v);paintPenBar()}}))); bar.append(ss);
+  }
+  bar.append(tb('完成',false,()=>togglePen(false),'結束畫筆（Esc）'));
+}
+$('#bPen').onclick=()=>togglePen();
+
+/* =====================================================================
+   對齊、平均分佈、整齊排列
+   ===================================================================== */
+function alignTargets(){
+  const idset=new Set(sel);
+  return [...sel].map(id=>items.get(id)).filter(it=>it&&!isHidden(it)&&!(it.kind==='note'&&it.parent&&idset.has(it.parent)));
+}
+function settleNote(n,excl){ // 對齊後：重新判斷便條屬於哪個群組；留在原群組時讓框線跟著長大
+  const a=abs(n), g=findDropGroup(a.x+n.w/2,a.y+hOf(n.id)/2,excl), p0=n.parent;
+  if((g?g.id:null)!==p0){ setParent(n,g?g.id:null); return }
+  if(p0){ const P=items.get(p0); touch('item',p0); n.x=Math.max(PAD,n.x); n.y=Math.max(HEAD+PAD,n.y);
+    P.w=Math.max(P.w,n.x+n.w+PAD); P.h=Math.max(P.h,n.y+hOf(n.id)+PAD); }
+}
+function alignSel(op){
+  const T=alignTargets(), dist=op==='dh'||op==='dv';
+  if(T.length<2){ toast('至少選兩個項目才能對齊'); return }
+  if(dist&&T.length<3){ toast('平均分佈至少要選三個項目'); return }
+  const R=T.map(it=>({it,r:rectOf(it)})), P=new Map(R.map(o=>[o.it.id,{x:o.r.x,y:o.r.y}]));
+  const minx=Math.min(...R.map(o=>o.r.x)), maxx=Math.max(...R.map(o=>o.r.x+o.r.w)), miny=Math.min(...R.map(o=>o.r.y)), maxy=Math.max(...R.map(o=>o.r.y+o.r.h));
+  R.forEach(o=>{ const p=P.get(o.it.id), r=o.r;
+    if(op==='l') p.x=minx; else if(op==='r') p.x=maxx-r.w; else if(op==='hc') p.x=(minx+maxx)/2-r.w/2;
+    else if(op==='t') p.y=miny; else if(op==='b') p.y=maxy-r.h; else if(op==='vc') p.y=(miny+maxy)/2-r.h/2; });
+  if(op==='dh'){ const a=[...R].sort((p,q)=>p.r.x-q.r.x), gap=(maxx-minx-a.reduce((t,o)=>t+o.r.w,0))/(a.length-1); let cur=minx; a.forEach(o=>{ P.get(o.it.id).x=cur; cur+=o.r.w+gap }) }
+  if(op==='dv'){ const a=[...R].sort((p,q)=>p.r.y-q.r.y), gap=(maxy-miny-a.reduce((t,o)=>t+o.r.h,0))/(a.length-1); let cur=miny; a.forEach(o=>{ P.get(o.it.id).y=cur; cur+=o.r.h+gap }) }
+  const mg=new Set(T.filter(i=>i.kind==='group').map(i=>i.id)), names={l:'靠左對齊',hc:'水平置中',r:'靠右對齊',t:'頂端對齊',vc:'垂直置中',b:'底端對齊',dh:'水平平均分佈',dv:'垂直平均分佈'};
+  let changed=0;
+  tx(names[op],()=>{
+    R.forEach(o=>{ const it=o.it, p=P.get(it.id); touch('item',it.id); const par=it.kind==='note'&&it.parent&&items.get(it.parent), nx=Math.round(p.x-(par?par.x:0)), ny=Math.round(p.y-(par?par.y:0));
+      if(nx!==it.x||ny!==it.y) changed++; it.x=nx; it.y=ny; });
+    R.forEach(o=>{ if(o.it.kind==='note') settleNote(o.it,mg) });
+  });
+  renderAll(); if(!changed) toast('已經是對齊的狀態');
+}
+function flowLayout(rs,gw){ // rs:[{id,x,y,w,h}] → 依群組寬度由左到右、換行排列
+  const a=[...rs].sort((p,q)=>(Math.round(p.y/70)-Math.round(q.y/70))||(p.x-q.x));
+  const W=Math.max(gw,Math.max(...a.map(r=>r.w))+2*PAD), GAP=10; let x=PAD,y=HEAD+PAD,rowH=0; const pos=[];
+  a.forEach(r=>{ if(x>PAD&&x+r.w+PAD>W){ x=PAD; y+=rowH+GAP; rowH=0 } pos.push([r.id,x,y]); x+=r.w+GAP; rowH=Math.max(rowH,r.h) });
+  return {pos,W,H:y+rowH+PAD};
+}
+const rectsHit=(a,b)=>!(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y);
+function anyOverlap(L){ for(let i=0;i<L.length;i++) for(let j=i+1;j<L.length;j++) if(rectsHit(L[i],L[j])) return true; return false }
+function arrangeGroup(gid){
+  const g=items.get(gid), ch=kids(gid); if(!g||!ch.length){ toast('群組裡還沒有便條'); return }
+  const L=flowLayout(ch.map(n=>({id:n.id,x:n.x,y:n.y,w:n.w,h:hOf(n.id)})),g.w);
+  tx('整齊排列',()=>{ touch('item',gid); g.w=L.W; g.h=L.H; L.pos.forEach(([id,px,py])=>{ touch('item',id); const n=items.get(id); n.x=px; n.y=py }) });
+  renderAll(); toast('已依群組寬度整齊排列，框線貼合內容',{action:'復原',fn:undo});
+}
+const ALIGN_ICONS={
+  l:'<line x1="2.5" y1="2" x2="2.5" y2="18"/><rect x="5" y="4.5" width="12" height="4" rx="1"/><rect x="5" y="11.5" width="7" height="4" rx="1"/>',
+  hc:'<line x1="10" y1="2" x2="10" y2="18"/><rect x="3" y="4.5" width="14" height="4" rx="1"/><rect x="5.5" y="11.5" width="9" height="4" rx="1"/>',
+  r:'<line x1="17.5" y1="2" x2="17.5" y2="18"/><rect x="3" y="4.5" width="12" height="4" rx="1"/><rect x="8" y="11.5" width="7" height="4" rx="1"/>',
+  t:'<line x1="2" y1="2.5" x2="18" y2="2.5"/><rect x="4.5" y="5" width="4" height="12" rx="1"/><rect x="11.5" y="5" width="4" height="7" rx="1"/>',
+  vc:'<line x1="2" y1="10" x2="18" y2="10"/><rect x="4.5" y="3" width="4" height="14" rx="1"/><rect x="11.5" y="5.5" width="4" height="9" rx="1"/>',
+  b:'<line x1="2" y1="17.5" x2="18" y2="17.5"/><rect x="4.5" y="3" width="4" height="12" rx="1"/><rect x="11.5" y="8" width="4" height="7" rx="1"/>',
+  dh:'<line x1="2.5" y1="2" x2="2.5" y2="18"/><line x1="17.5" y1="2" x2="17.5" y2="18"/><rect x="6" y="5" width="3" height="10" rx="1"/><rect x="11" y="5" width="3" height="10" rx="1"/>',
+  dv:'<line x1="2" y1="2.5" x2="18" y2="2.5"/><line x1="2" y1="17.5" x2="18" y2="17.5"/><rect x="5" y="6" width="10" height="3" rx="1"/><rect x="5" y="11" width="10" height="3" rx="1"/>'
+};
+const ALIGN_OPS=[['l','靠左'],['hc','水平置中'],['r','靠右'],['t','靠上'],['vc','垂直置中'],['b','靠下'],['dh','水平平均'],['dv','垂直平均']];
+function toggleAlignPop(force){
+  const pop=$('#alignPop'); if(force===false||(force==null&&pop.classList.contains('on'))){ pop.classList.remove('on'); return }
+  pop.textContent='';
+  const n=alignTargets().length;
+  pop.append(h('div',{class:'ttl',text:'對齊與分佈（選取 '+n+' 項）'}));
+  const grid=h('div',{class:'agrid'});
+  ALIGN_OPS.forEach(([op,label])=>{
+    const dis=(op==='dh'||op==='dv')&&n<3;
+    const bt=h('button',{class:'ab',title:dis?'平均分佈至少要選三個項目':label,disabled:dis,onclick:()=>alignSel(op)});
+    bt.innerHTML='<svg viewBox="0 0 20 20" width="22" height="22" fill="currentColor" fill-opacity=".25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">'+ALIGN_ICONS[op]+'</svg>';
+    bt.append(h('span',{text:label})); grid.append(bt);
+  });
+  pop.append(grid);
+  pop.classList.add('on');
+  const sb=$('#sel').getBoundingClientRect(); pop.style.bottom=(innerHeight-sb.top+8)+'px';
+}
 
 /* ---------- 點擊 ---------- */
 function tapItem(id,target){
@@ -643,6 +870,7 @@ function tapItem(id,target){
   if(target&&target.closest&&target.closest('[data-act=toggle]')){ toggleCollapse(id); return }
   if(linkFrom){ const from=linkFrom; setLinkFrom(null); if(from!==id) toggleRel(from,id); sel=new Set([id]); selRel=null; renderAll(); return }
   if(downMods.multi){ if(sel.has(id)) sel.delete(id); else sel.add(id); selRel=null; }
+  else if(it.kind==='draw'){ sel=new Set([id]); selRel=null; }
   else if(sel.size===1&&sel.has(id)){
     if(target&&target.classList&&target.classList.contains('im')&&imgUrl(it.img)){ openLightbox(it.img); return }
     openEditor(id); return;
@@ -666,7 +894,7 @@ function editRelLabel(rid){
 function updateSel(){
   const bar=$('#sel'); bar.textContent=''; document.body.classList.remove('hasSel');
   $('#bUndo').disabled=!undoS.length; $('#bRedo').disabled=!redoS.length;
-  if(tab!=='board'){ bar.style.display='none'; return }
+  if(tab!=='board'){ bar.style.display='none'; $('#alignPop').classList.remove('on'); return }
   const b=(t,fn,cls,title)=>bar.append(h('button',{class:cls||'',text:t,title:title||'',onclick:fn}));
   if(selRel){
     const r=rels.get(selRel); if(!r){ bar.style.display='none'; return }
@@ -679,16 +907,19 @@ function updateSel(){
     return;
   }
   const arr=[...sel].map(id=>items.get(id)).filter(Boolean);
-  if(!arr.length){ bar.style.display='none'; return }
+  if(!arr.length){ bar.style.display='none'; $('#alignPop').classList.remove('on'); return }
   bar.style.display='flex'; document.body.classList.add('hasSel');
   const ids=arr.map(i=>i.id), notes=arr.filter(i=>i.kind==='note'), groups=arr.filter(i=>i.kind==='group');
+  if(alignTargets().length<2) $('#alignPop').classList.remove('on');
   if(arr.length===1){
     const it=arr[0];
-    if(it.kind==='group'){
+    if(it.kind==='draw'){
+      b('🎨 換色',()=>cycleColor(ids)); b('🗑 刪除筆跡',()=>deleteItems(ids),'danger');
+    }else if(it.kind==='group'){
       b('✎ 命名',()=>openEditor(it.id));
       b('🔗 關聯',()=>startLink(it.id));
       b(it.collapsed?'▸ 展開':'▾ 收合',()=>toggleCollapse(it.id));
-      if(!it.collapsed) b('⤢ 貼合內容',()=>fitGroup(it.id));
+      if(!it.collapsed){ b('⤢ 貼合內容',()=>fitGroup(it.id),'','框線縮到剛好包住內容'); b('▦ 整齊排列',()=>arrangeGroup(it.id),'','依群組寬度把便條排整齊，框線貼合內容'); }
       b('🎨 換色',()=>cycleColor(ids));
       b('⊟ 解散群組',()=>ungroup(it.id),'','解散群組：便條保留，只移除外框');
       b('🗑 刪除（含內容）',()=>deleteItems(ids),'danger');
@@ -704,7 +935,8 @@ function updateSel(){
   }else{
     bar.append(h('span',{class:'cntl',text:'已選 '+arr.length+' 項'}));
     if(notes.length>=2) b('▢ 群組',groupSelected,'','把選取的便條放進同一個群組（G）');
-    if(arr.length===2) b('🔗 關聯這兩項',()=>{ toggleRel(arr[0].id,arr[1].id); renderAll() });
+    if(alignTargets().length>=2) b('⫶ 對齊',()=>toggleAlignPop(),'','對齊與平均分佈');
+    if(arr.length===2&&!arr.some(i=>i.kind==='draw')) b('🔗 關聯這兩項',()=>{ toggleRel(arr[0].id,arr[1].id); renderAll() });
     if(notes.some(n=>n.parent)) b('⤴ 移出群組',()=>leaveGroup(ids));
     if(notes.length) b('✓ 完成',()=>{ const all=notes.every(n=>n.done); tx('完成',()=>notes.forEach(n=>upd(n.id,{done:!all}))) });
     b('🎨 換色',()=>cycleColor(ids));
@@ -853,7 +1085,9 @@ function renderAll(){
   renderBoard(); if(tab==='list')renderList(); if(tab==='rem')renderRem(); renderBanner(); updateSel(); setStatus();
   if(edId&&!items.has(edId)){ $('#modal').classList.remove('on'); edId=null; }
 }
+applyTheme(); applyBg(); paintPenBar();
 function setTab(t){
+  if(t!=='board'&&penMode) togglePen(false);
   tab=t; document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));
   $('#vBoard').classList.toggle('on',t==='board'); $('#vList').classList.toggle('on',t==='list'); $('#vRem').classList.toggle('on',t==='rem'); renderAll();
 }
@@ -925,17 +1159,21 @@ document.addEventListener('drop',e=>{ const fs=[...(e.dataTransfer?e.dataTransfe
    鍵盤
    ===================================================================== */
 function anyModal(){ return $('#modal').classList.contains('on')||$('#dlg').classList.contains('on')||$('#auth').classList.contains('on')||$('#lb').classList.contains('on') }
+document.addEventListener('keyup',e=>{ if(e.code==='Space'&&spaceDown){ spaceDown=false; $('#board').classList.remove('space') } });
+window.addEventListener('blur',()=>{ spaceDown=false; $('#board').classList.remove('space') });
 document.addEventListener('keydown',e=>{
   const tag=(e.target.tagName||'').toLowerCase(), typing=tag==='input'||tag==='textarea'||tag==='select', mod=e.ctrlKey||e.metaKey, k=(e.key||'').toLowerCase();
   if(e.key==='Escape'){
     if($('#lb').classList.contains('on')){$('#lb').classList.remove('on');return}
     if($('#dlg').classList.contains('on')){$('#dlg').classList.remove('on');return}
     if(edId){closeEditor();return}
-    $('#menu').classList.remove('on'); $('#datePop').classList.remove('on');
+    if(penMode){ togglePen(false); return }
+    $('#menu').classList.remove('on'); $('#datePop').classList.remove('on'); toggleAlignPop(false);
     if(linkFrom) setLinkFrom(null); if(multiMode){multiMode=false;$('#bMulti').classList.remove('on')}
     sel=new Set(); selRel=null; renderAll(); return;
   }
   if(typing||anyModal()) return;
+  if(e.code==='Space'&&tab==='board'){ e.preventDefault(); if(!spaceDown){ spaceDown=true; $('#board').classList.add('space') } return }
   if(mod&&k==='z'){ e.preventDefault(); e.shiftKey?redo():undo(); return }
   if(mod&&k==='y'){ e.preventDefault(); redo(); return }
   if(tab!=='board') { if(e.key==='/'){e.preventDefault();capIn.focus()} return }
@@ -945,9 +1183,12 @@ document.addEventListener('keydown',e=>{
     else if(selRel){ e.preventDefault(); const id=selRel; tx('刪除關聯',()=>del('rel',id)); selRel=null; renderAll(); toast('已刪除關聯',{action:'復原',fn:undo}) }
     return;
   }
+  if(!e.altKey&&(k==='='||k==='+'||k==='-'||k==='_'||k==='0')){ e.preventDefault(); if(k==='0'){ const r=boardRect(); zoomTo(1,r.width/2,r.height/2) } else zoomCenter((k==='-'||k==='_')?1/1.2:1.2); return }
   if(mod) return;
+  if(k==='p'){ e.preventDefault(); togglePen(); return }
+  if(penMode&&k==='e'){ e.preventDefault(); setPenTool(penTool==='eraser'?'pen':'eraser'); return }
   if(k==='g'){ e.preventDefault(); if(e.shiftKey){ const g=[...sel].map(i=>items.get(i)).find(i=>i&&i.kind==='group'); if(g) ungroup(g.id) } else groupSelected(); return }
-  if(k==='l'&&sel.size===1){ e.preventDefault(); startLink([...sel][0]); return }
+  if(k==='l'&&sel.size===1&&(items.get([...sel][0])||{}).kind!=='draw'){ e.preventDefault(); startLink([...sel][0]); return }
   if(e.key==='/'||k==='n'){ e.preventDefault(); capIn.focus(); return }
   if(e.key==='?'){ showHelp(); return }
 });
@@ -981,7 +1222,7 @@ window.addEventListener('beforeunload',()=>{ flushEd(); saveCache() });
    ===================================================================== */
 function showHelp(){
   const rows=[['Enter','記下一則（輸入框）'],['Shift+點選','多選；Shift+拖曳空白處＝框選'],['G','把選取的便條群組'],['Shift+G','解散選取的群組'],['L','為選取的項目建立關聯'],
-    ['Delete','刪除選取（可復原）'],['Ctrl+Z / Ctrl+Shift+Z','復原／重做'],['Ctrl+A','全選'],['/ 或 N','跳到輸入框'],['Esc','取消選取、關閉視窗'],['Ctrl+滾輪／雙指','縮放白板']];
+    ['Delete','刪除選取（可復原）'],['Ctrl+Z / Ctrl+Shift+Z','復原／重做'],['Ctrl+A','全選'],['/ 或 N','跳到輸入框'],['Esc','取消選取、關閉視窗'],['滾輪','縮放白板（選單可改成平移；Ctrl＋滾輪永遠是縮放）'],['+ / − / 0','放大／縮小／回到 100%'],['空白鍵＋拖曳、滑鼠中鍵','移動畫面（畫筆模式也能用）'],['P','開關畫筆'],['E','畫筆模式中切換橡皮擦'],['對齊','選兩個以上項目 → 工具列「對齊」'],['雙指','縮放與移動（手機）']];
   const g=h('div',{class:'keys'}); rows.forEach(([k,d])=>{ g.append(h('span',{},h('kbd',{text:k})),h('span',{text:d})) });
   dialog({title:'快捷鍵與手勢',input:false,ok:'知道了',body:g,onOk:()=>{}});
 }
@@ -990,6 +1231,9 @@ $('#menuBtn').onclick=e=>{
   m.textContent=''; const email=B&&B.email?B.email():'';
   m.append(h('div',{class:'who',text:B&&B.mode==='local'?'試用模式（資料只存在這個瀏覽器）':(email?'登入帳號：'+email:'未登入')}));
   const mb=(t,fn)=>m.append(h('button',{text:t,onclick:()=>{m.classList.remove('on');fn()}}));
+  mb('🌓 外觀：'+THEME_NAMES[theme]+'（切換）',()=>cycleTheme());
+  mb('🧱 白板背景：'+BG_NAMES[boardBg]+'（切換）',()=>cycleBg());
+  mb('🖱 滑鼠滾輪：'+(wheelMode==='zoom'?'縮放':'平移')+'（切換）',()=>{ wheelMode=wheelMode==='zoom'?'pan':'zoom'; LS.set('sh.wheel',wheelMode); toast(wheelMode==='zoom'?'滾輪＝縮放；Shift＋滾輪＝左右移動':'滾輪＝上下移動；Ctrl＋滾輪＝縮放') });
   mb('⌨ 快捷鍵與手勢',showHelp);
   if(B&&B.mode!=='local') mb('🔄 立即同步',()=>{ resync(true); flush(); toast('同步中…') });
   mb('💾 匯出備份（JSON）',exportJson);

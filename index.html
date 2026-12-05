@@ -10,6 +10,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <title>隨手板</title>
+<script>try{var t=localStorage.getItem("sh.theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -21,25 +22,29 @@
     <button data-tab="rem">提醒<span class="badge" id="badge"></span></button>
   </nav>
   <button id="sync" title="同步狀態">載入中…</button>
+  <button id="themeBtn" aria-label="外觀">🌓</button>
   <button id="menuBtn" aria-label="選單">☰</button>
 </header>
 <div id="banner"></div>
 <main>
   <section class="view on" id="vBoard">
     <div id="board">
-      <div id="world"><div id="groups"></div><svg id="links" xmlns="http://www.w3.org/2000/svg"></svg><div id="cards"></div></div>
+      <div id="world"><div id="groups"></div><svg id="links" xmlns="http://www.w3.org/2000/svg"></svg><div id="cards"></div><svg id="ink" xmlns="http://www.w3.org/2000/svg"></svg></div>
       <div id="empty">在下方輸入，按 Enter 就記下一則<br>貼上網址或截圖也可以<br>輸入「明天 14:30 開會」會自動設定日期<br>選好幾張卡片可以「群組」，點卡片可以「連線」</div>
       <div id="marq"></div>
       <div id="hint"><span id="hintTx"></span><button id="hintX">取消</button></div>
+      <div id="penBar" class="ui"></div>
       <div class="bb tl ui">
         <button class="ibtn" id="bUndo" aria-label="復原" title="復原 (Ctrl+Z)">↶</button>
         <button class="ibtn" id="bRedo" aria-label="重做" title="重做 (Ctrl+Shift+Z)">↷</button>
       </div>
       <div class="bb br ui">
+        <button class="ibtn" id="bPen" aria-label="畫筆" title="畫筆（P）">✏️</button>
         <button class="ibtn" id="bMulti" aria-label="多選模式" title="多選模式：點卡片加入／取消，拖曳空白處框選">☑</button>
         <button class="ibtn" id="bGroup" aria-label="新增空群組" title="新增空群組">▢</button>
         <button class="ibtn" id="zIn" aria-label="放大">＋</button>
         <button class="ibtn" id="zOut" aria-label="縮小">－</button>
+        <button class="ibtn" id="zPct" aria-label="目前縮放比例">100%</button>
         <button class="ibtn" id="zFit" aria-label="全部顯示" title="全部顯示">⤢</button>
       </div>
     </div>
@@ -76,6 +81,7 @@
 <input type="file" id="file" accept="image/*" multiple hidden>
 
 <div id="menu" class="pop2"></div>
+<div id="alignPop" class="pop2"></div>
 
 <div id="modal"><div class="sheet" id="sheet"></div></div>
 <div id="lb"><img id="lbImg" alt=""></div>
@@ -86,6 +92,7 @@
 
 <script src="config.js"></script>
 <script src="vendor/supabase.js"></script>
+<script src="vendor/freehand.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
