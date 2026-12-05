@@ -1341,42 +1341,56 @@ $('#focusEnd').onclick=endFocus;
    時程（甘特圖）：用便條的「開始日」＋「日期」畫出來，群組＝泳道
    ===================================================================== */
 const GZ={week:{w:34,name:'週'},month:{w:14,name:'月'},quarter:{w:5,name:'季'}};
-let gZoom=GZ[LS.get('sh.gz')]?LS.get('sh.gz'):'week', gDrag=null, gLo=0, gShowDone=LS.get('sh.gd')!=='0';
+let gZoom=GZ[LS.get('sh.gz')]?LS.get('sh.gz'):'week', gDrag=null, gLo=0, gShowDone=LS.get('sh.gd')!=='0', gCasc=LS.get('sh.gc')==='1', gTrayOpen=LS.get('sh.gt')!=='0';
 const dnOf=s=>{ const m=/^(\d{4})-(\d\d)-(\d\d)/.exec(s||''); return m?Math.round(Date.UTC(+m[1],+m[2]-1,+m[3])/864e5):null };
 const fromDn=n=>{ const d=new Date(n*864e5); return d.getUTCFullYear()+'-'+pad(d.getUTCMonth()+1)+'-'+pad(d.getUTCDate()) };
 const mdOf=n=>{ const d=new Date(n*864e5); return (d.getUTCMonth()+1)+'/'+d.getUTCDate() };
 const todayDn=()=>dnOf(ymd(new Date()));
+const gLab=()=>window.innerWidth<560?112:176;
 function gSpan(c){ // → {s,e,ms}（ms＝只有單一日期的里程碑）
   const s=dnOf(c.start), e=dnOf(c.due); if(s==null&&e==null) return null;
   if(s!=null&&e!=null) return {s:Math.min(s,e),e:Math.max(s,e),ms:false};
   if(e!=null) return {s:e,e:e,ms:true};
   return {s:s,e:s,ms:false,open:true};
 }
+/* 相依：有箭頭的關聯 A→B ＝ A 做完 B 才能開始 */
+function depList(){ const out=[]; rels.forEach(r=>{ if(!r.directed) return; const A=items.get(r.a), B=items.get(r.b); if(!A||!B||A.kind!=='note'||B.kind!=='note') return; const ga=gSpan(A), gb=gSpan(B); if(!ga||!gb) return;
+  out.push({a:r.a,b:r.b,ga,gb,bad:ga.ms?gb.s<ga.e:gb.s<=ga.e}) }); return out }
+function shiftDate(str,n){ if(!str) return str; const tm=str.length>10?str.slice(10):''; return fromDn(dnOf(str)+n)+tm }
+function cascade(rootId){ // 需在 tx 內呼叫：把會撞到的後續項目往後推（只往後，不往前拉）
+  const q=[rootId], seen=new Map(); let n=0;
+  while(q.length&&n++<300){ const a=q.shift(), A=items.get(a), ga=A&&gSpan(A); if(!ga) continue;
+    rels.forEach(r=>{ if(!r.directed||r.a!==a) return; const B=items.get(r.b); if(!B||B.kind!=='note'||B.done) return; const gb=gSpan(B); if(!gb) return;
+      const need=ga.ms?ga.e:ga.e+1, d=need-gb.s; if(d<=0) return; if((seen.get(B.id)||0)>5) return; seen.set(B.id,(seen.get(B.id)||0)+1);
+      touch('item',B.id); if(B.start) B.start=shiftDate(B.start,d); if(B.due) B.due=shiftDate(B.due,d); q.push(B.id) }) }
+}
+function fixAllDeps(){
+  const ids=[...new Set(depList().filter(d=>d.bad).map(d=>d.a))].sort((x,y)=>gSpan(items.get(x)).e-gSpan(items.get(y)).e);
+  if(!ids.length) return; tx('相依順延',()=>ids.forEach(cascade)); renderAll(); toast('已把衝突的項目往後順延',{action:'復原',fn:undo});
+}
 function renderGantt(){
   const root=$('#gBox'), sc=$('#gScroll'), keepL=sc.scrollLeft, keepT=sc.scrollTop; root.textContent='';
-  const sched=[...items.values()].filter(c=>c.kind==='note'&&gSpan(c)&&(gShowDone||!c.done));
-  $('#gEmpty').style.display=sched.length?'none':'block'; root.style.display=sched.length?'block':'none';
-  if(!sched.length) return;
+  const notes=[...items.values()].filter(c=>c.kind==='note');
+  const allS=notes.filter(c=>gSpan(c)), sched=allS.filter(c=>gShowDone||!c.done), uns=notes.filter(c=>!gSpan(c)&&!c.done);
+  paintSum(notes);
+  $('#gEmpty').style.display=(allS.length||uns.length)?'none':'block'; root.style.display=(allS.length||uns.length)?'block':'none';
+  if(!allS.length&&!uns.length) return;
   const dw=GZ[gZoom].w, T=todayDn(); let lo=T-7, hi=T+28;
-  sched.forEach(c=>{ const g=gSpan(c); lo=Math.min(lo,g.s-7); hi=Math.max(hi,g.e+21) });
-  if(hi-lo<(gZoom==='quarter'?150:gZoom==='month'?70:28)) hi=lo+(gZoom==='quarter'?150:gZoom==='month'?70:28);
+  allS.forEach(c=>{ const g=gSpan(c); lo=Math.min(lo,g.s-7); hi=Math.max(hi,g.e+21) });
+  const minSpan=gZoom==='quarter'?150:gZoom==='month'?70:28; if(hi-lo<minSpan) hi=lo+minSpan;
   const dow=n=>(new Date(n*864e5).getUTCDay()+6)%7; lo-=dow(lo); gLo=lo;
-  const days=hi-lo+1, TW=days*dw, LAB=window.innerWidth<560?112:176, RH=32, HH=48;
-  // 泳道
+  const days=hi-lo+1, TW=days*dw, LAB=gLab(), RH=32, HH=48;
   const lanes=[], byG=new Map();
-  [...items.values()].filter(g=>g.kind==='group').sort((a,b)=>(a.y-b.y)||(a.x-b.x)).forEach(g=>{ const L={g,rows:[]}; byG.set(g.id,L); lanes.push(L) });
-  const free={g:null,rows:[]}; 
-  sched.forEach(c=>{ const L=(c.parent&&byG.get(c.parent))||free; L.rows.push(c) });
-  lanes.push(free);
+  [...items.values()].filter(g=>g.kind==='group').sort((a,b)=>(a.y-b.y)||(a.x-b.x)).forEach(g=>{ const L={g,rows:[],all:[]}; byG.set(g.id,L); lanes.push(L) });
+  const free={g:null,rows:[],all:[]}; lanes.push(free);
+  allS.forEach(c=>{ const L=(c.parent&&byG.get(c.parent))||free; L.all.push(c); if(gShowDone||!c.done) L.rows.push(c) });
   lanes.forEach(L=>L.rows.sort((a,b)=>gSpan(a).s-gSpan(b).s||(a.created-b.created)));
+  const deps=depList(), badB=new Set(deps.filter(d=>d.bad).map(d=>d.b));
   const inner=h('div',{id:'gInner',style:'width:'+(LAB+TW)+'px'}); root.append(inner);
-  // 表頭
   const head=h('div',{class:'ghd',style:'height:'+HH+'px'});
   const corner=h('div',{class:'gcorner',style:'width:'+LAB+'px;height:'+HH+'px',text:'項目'}), tl=h('div',{class:'gtlh',style:'width:'+TW+'px;height:'+HH+'px'});
-  // 月份列
   for(let n=lo;n<=hi;){ const d=new Date(n*864e5), y=d.getUTCFullYear(), m=d.getUTCMonth(), next=Math.round(Date.UTC(y,m+1,1)/864e5), e=Math.min(hi+1,next);
     tl.append(h('div',{class:'gm',style:'left:'+(n-lo)*dw+'px;width:'+(e-n)*dw+'px',text:(e-n)*dw>50?(y+'年'+(m+1)+'月'):''})); n=e; }
-  // 刻度列
   for(let n=lo;n<=hi;n++){
     const d=new Date(n*864e5), wd=d.getUTCDay(), dd=d.getUTCDate();
     if(gZoom==='week') tl.append(h('div',{class:'gt'+((wd===0||wd===6)?' we':'')+(n===T?' td':''),style:'left:'+(n-lo)*dw+'px;width:'+dw+'px',text:String(dd)}));
@@ -1384,28 +1398,61 @@ function renderGantt(){
     else if(dd===1) tl.append(h('div',{class:'gt',style:'left:'+(n-lo)*dw+'px;width:'+dw*28+'px',text:(d.getUTCMonth()+1)+'月'}));
   }
   head.append(corner,tl); inner.append(head);
-  // 列
-  let rowN=0;
-  const mkRow=(cls)=>h('div',{class:'grow '+cls,style:'height:'+RH+'px'});
+  let rowN=0; const pos=new Map();
+  const mkRow=cls=>h('div',{class:'grow '+cls,style:'height:'+RH+'px'});
+  const noteLabel=(c,extra)=>h('div',{class:'glab it'+(c.done?' done':''),style:'width:'+LAB+'px',title:titleOf(c)},h('span',{class:'gn',text:titleOf(c),onclick:()=>openEditor(c.id)}),extra||null,
+    h('button',{class:'gp',title:'在白板上顯示','aria-label':'在白板上顯示',text:'📍',onclick:()=>{ setTab('board'); focusItem(c.id) }}));
   lanes.forEach(L=>{ if(!L.rows.length) return;
-    const gr=mkRow('lane'); gr.append(h('div',{class:'glab',style:'width:'+LAB+'px'},h('b',{text:(L.g?((L.g.icon?L.g.icon+' ':'')+titleOf(L.g)):'（未分組）')}),h('span',{class:'gc',text:L.rows.length+''})),h('div',{class:'gtl',style:'width:'+TW+'px'})); inner.append(gr); rowN++;
-    L.rows.forEach(c=>{ const g=gSpan(c), r=mkRow(''); const bg=SW_COL[c.color||0];
-      const lab=h('div',{class:'glab it'+(c.done?' done':''),style:'width:'+LAB+'px',title:titleOf(c)},h('span',{class:'gn',text:titleOf(c),onclick:()=>openEditor(c.id)}),
-        h('button',{class:'gp',title:'在白板上顯示','aria-label':'在白板上顯示',text:'📍',onclick:()=>{ setTab('board'); focusItem(c.id) }}));
+    // 進度：群組內所有便條（含還沒排程的）
+    const kidsAll=L.g?notes.filter(n=>n.parent===L.g.id):L.all, dn_=kidsAll.filter(n=>n.done).length, tot=kidsAll.length, pct=tot?Math.round(dn_*100/tot):0;
+    const gr=mkRow('lane'), gl=h('div',{class:'glab',style:'width:'+LAB+'px',title:(L.g?titleOf(L.g):'（未分組）')+'：'+dn_+'/'+tot+' 完成'},
+      h('b',{text:(L.g?((L.g.icon?L.g.icon+' ':'')+titleOf(L.g)):'（未分組）')}),h('span',{class:'gc',text:dn_+'/'+tot}),h('i',{class:'gpb'},h('u',{style:'width:'+pct+'%'})));
+    const gt=h('div',{class:'gtl',style:'width:'+TW+'px'});
+    if(L.all.length){ let s0=1e9,e0=-1e9; L.all.forEach(c=>{ const g=gSpan(c); s0=Math.min(s0,g.s); e0=Math.max(e0,g.e) });
+      gt.append(h('div',{class:'gsum',title:(L.g?titleOf(L.g):'（未分組）')+'　'+mdOf(s0)+' ～ '+mdOf(e0)+'　'+pct+'% 完成',style:'left:'+(s0-lo)*dw+'px;width:'+Math.max(6,(e0-s0+1)*dw)+'px'},h('u',{style:'width:'+pct+'%'}))) }
+    gr.append(gl,gt); inner.append(gr); rowN++;
+    L.rows.forEach(c=>{ const g=gSpan(c), r=mkRow(''), bg=SW_COL[c.color||0]; pos.set(c.id,rowN);
       const tlc=h('div',{class:'gtl',style:'width:'+TW+'px'});
-      const bar=h('div',{class:'gbar'+(g.ms?' ms':'')+(g.open?' open':'')+(c.done?' done':'')+((!c.done&&g.e<T)?' over':''),'data-id':c.id,
-        title:titleOf(c)+'\n'+(g.ms?mdOf(g.s):mdOf(g.s)+' ～ '+mdOf(g.e)+(g.open?'（還沒設結束日）':'')),style:'background:'+bg});
+      const bar=h('div',{class:'gbar'+(g.ms?' ms':'')+(g.open?' open':'')+(c.done?' done':'')+((!c.done&&g.e<T)?' over':'')+(badB.has(c.id)?' conflict':''),'data-id':c.id,
+        title:titleOf(c)+'\n'+(g.ms?mdOf(g.s):mdOf(g.s)+' ～ '+mdOf(g.e)+(g.open?'（還沒設結束日）':''))+(badB.has(c.id)?'\n⚠ 比前置項目還早開始':''),style:'background:'+bg});
       paintBar(bar,c,g,dw,lo);
       bar.addEventListener('pointerdown',e=>gBarDown(e,c.id,bar,g));
-      tlc.append(bar); r.append(lab,tlc); inner.append(r); rowN++; });
+      tlc.append(bar); r.append(noteLabel(c),tlc); inner.append(r); rowN++; });
   });
-  // 覆蓋層：今天線、週末
+  // 未排程
+  if(uns.length){
+    const tr=mkRow('lane tray'); tr.append(h('div',{class:'glab',style:'width:'+LAB+'px',onclick:()=>{ gTrayOpen=!gTrayOpen; LS.set('sh.gt',gTrayOpen?'1':'0'); renderGantt() }},
+      h('b',{text:(gTrayOpen?'▾ ':'▸ ')+'未排程'}),h('span',{class:'gc',text:uns.length+''})),h('div',{class:'gtl',style:'width:'+TW+'px'},h('span',{class:'gtip',style:'left:'+Math.max(6,(T-lo)*dw)+'px',text:gTrayOpen?'在下面每一列的時間軸上拖曳（或點一下），就會排進去':'點左邊展開'})));
+    inner.append(tr); rowN++;
+    if(gTrayOpen) uns.slice(0,60).forEach(c=>{ const r=mkRow('unr'), g=c.parent&&byG.get(c.parent), tlc=h('div',{class:'gtl paint',style:'width:'+TW+'px'});
+      tlc.addEventListener('pointerdown',e=>gPaintDown(e,c.id,tlc,dw));
+      r.append(noteLabel(c,g?h('span',{class:'gg',text:(g.g.icon||'▫')}):null),tlc); inner.append(r); rowN++; });
+    if(gTrayOpen&&uns.length>60) inner.append(h('div',{class:'hint2',style:'padding:6px 12px',text:'…還有 '+(uns.length-60)+' 個未排程，先處理前面的'}));
+  }
   const over=h('div',{id:'gOver',style:'left:'+LAB+'px;top:'+HH+'px;width:'+TW+'px;height:'+rowN*RH+'px'});
   over.append(h('div',{class:'gtoday',style:'left:'+((T-lo)*dw+dw/2)+'px'}));
+  // 相依線
+  if(deps.length){
+    const svg=svgEl('svg',{width:TW,height:rowN*RH,class:'gdeps'}), defs=svgEl('defs',{});
+    [['gArr','var(--mute)'],['gArrR','var(--danger)']].forEach(([id,col])=>{ const m=svgEl('marker',{id,viewBox:'0 0 8 8',refX:'7',refY:'4',markerWidth:'7',markerHeight:'7',orient:'auto'}); m.append(svgEl('path',{d:'M0 0L8 4L0 8z',style:'fill:'+col})); defs.append(m) });
+    svg.append(defs);
+    deps.forEach(d=>{ const ra=pos.get(d.a), rb=pos.get(d.b); if(ra==null||rb==null) return;
+      const x1=d.ga.ms?(d.ga.s-lo)*dw+dw/2+9:(d.ga.e-lo+1)*dw, x2=d.gb.ms?(d.gb.s-lo)*dw+dw/2-9:(d.gb.s-lo)*dw, y1=ra*RH+RH/2, y2=rb*RH+RH/2;
+      let pd; if(x2>=x1+14) pd='M'+x1+' '+y1+'H'+(x1+7)+'V'+y2+'H'+(x2-1); else { const ym=y2>y1?y1+RH/2:y1-RH/2; pd='M'+x1+' '+y1+'H'+(x1+7)+'V'+ym+'H'+(x2-8)+'V'+y2+'H'+(x2-1) }
+      svg.append(svgEl('path',{d:pd,class:'gdep'+(d.bad?' bad':''),'marker-end':'url(#'+(d.bad?'gArrR':'gArr')+')'})) });
+    over.append(svg);
+  }
   inner.append(over);
-  if(gZoom==='week') inner.style.setProperty('--gday',dw+'px'); else inner.style.setProperty('--gday',(dw*7)+'px');
-  inner.dataset.z=gZoom;
+  inner.style.setProperty('--gday',(gZoom==='week'?dw:dw*7)+'px'); inner.dataset.z=gZoom;
   sc.scrollLeft=keepL; sc.scrollTop=keepT;
+}
+function paintSum(notes){
+  const box=$('#gSum'); box.textContent=''; if(!notes.length){ box.style.display='none'; return } box.style.display='flex';
+  const done=notes.filter(n=>n.done).length, T=todayDn(), act=notes.filter(n=>!n.done);
+  const over=act.filter(n=>{ const g=gSpan(n); return g&&g.e<T }).length, soon=act.filter(n=>{ const g=gSpan(n); return g&&g.e>=T&&g.e<=T+7 }).length, bad=depList().filter(d=>d.bad).length, pct=Math.round(done*100/notes.length);
+  A(box,h('span',{class:'gsm'},h('b',{text:'整體 '+done+'/'+notes.length+'（'+pct+'%）'}),h('i',{class:'gpb wide'},h('u',{style:'width:'+pct+'%'}))),
+    over?h('span',{class:'gtag bad',text:'逾期 '+over}):null, soon?h('span',{class:'gtag warn',text:'7 天內到期 '+soon}):null,
+    bad?h('span',{class:'gtag bad',text:'⚠ 相依衝突 '+bad}):null, bad?h('button',{class:'chipb',text:'一鍵順延',onclick:fixAllDeps}):null);
 }
 function paintBar(bar,c,g,dw,lo){
   const left=(g.s-lo)*dw, w=Math.max(g.ms?16:dw, (g.e-g.s+1)*dw);
@@ -1432,17 +1479,30 @@ function gBarDown(e,id,bar,g){
     if(d.mode==='m'){ if(hasS) patch.start=fromDn(dnOf(cur.start)+d.dd); if(hasD) patch.due=fromDn(dnOf(cur.due)+d.dd)+tm; }
     else if(d.mode==='l'){ const ns=Math.min(g.s+d.dd,g.e); patch.start=fromDn(ns) }
     else { const ne=Math.max(g.e+d.dd,g.s); patch.due=fromDn(ne)+tm }
-    tx('調整時程',()=>upd(id,patch),{key:'gantt:'+id}); renderAll(); };
+    tx('調整時程',()=>{ upd(id,patch); if(gCasc) cascade(id) },{key:'gantt:'+id}); renderAll(); };
   bar.addEventListener('pointermove',mv); bar.addEventListener('pointerup',up); bar.addEventListener('pointercancel',up);
 }
-function ganttToToday(){ const sc=$('#gScroll'); const LAB=window.innerWidth<560?112:176; sc.scrollLeft=Math.max(0,(todayDn()-gLo)*GZ[gZoom].w-sc.clientWidth*.3); }
+/* 在「未排程」那列的時間軸上拖曳＝排程；點一下＝排成當天 */
+function gPaintDown(e,id,tlc,dw){
+  if(e.button||gDrag) return; const lx=tlc.getBoundingClientRect().left, dayAt=cx=>gLo+Math.floor((cx-lx)/dw), d0=dayAt(e.clientX);
+  const ghost=h('div',{class:'gbar ghost'}); tlc.append(ghost); let moved=false, cur=d0; gDrag={paint:true};
+  try{ tlc.setPointerCapture(e.pointerId) }catch(_){}
+  const draw=()=>{ const s=Math.min(d0,cur), e2=Math.max(d0,cur); ghost.style.left=(s-gLo)*dw+'px'; ghost.style.width=(e2-s+1)*dw+'px'; ghost.textContent=mdOf(s)+(e2>s?' ～ '+mdOf(e2):'') }; draw();
+  const mv=ev=>{ if(Math.abs(ev.clientX-e.clientX)>4) moved=true; cur=dayAt(ev.clientX); draw() };
+  const up=()=>{ tlc.removeEventListener('pointermove',mv); tlc.removeEventListener('pointerup',up); tlc.removeEventListener('pointercancel',up); gDrag=null; ghost.remove();
+    const s=Math.min(d0,cur), e2=Math.max(d0,cur); tx('排程',()=>upd(id,{start:fromDn(s),due:fromDn(e2)})); renderAll(); toast('已排程：'+mdOf(s)+(e2>s?' ～ '+mdOf(e2):''),{action:'復原',fn:undo}) };
+  tlc.addEventListener('pointermove',mv); tlc.addEventListener('pointerup',up); tlc.addEventListener('pointercancel',()=>{ tlc.removeEventListener('pointermove',mv); gDrag=null; ghost.remove() });
+  e.preventDefault();
+}
+function ganttToToday(){ const sc=$('#gScroll'); sc.scrollLeft=Math.max(0,(todayDn()-gLo)*GZ[gZoom].w-sc.clientWidth*.3); }
 function paintGBar(){
   document.querySelectorAll('#gTools [data-gz]').forEach(b=>b.classList.toggle('on',b.dataset.gz===gZoom));
-  $('#gDone').classList.toggle('on',gShowDone);
+  $('#gDone').classList.toggle('on',gShowDone); $('#gCasc').classList.toggle('on',gCasc);
 }
 document.querySelectorAll('#gTools [data-gz]').forEach(b=>b.onclick=()=>{ gZoom=b.dataset.gz; LS.set('sh.gz',gZoom); paintGBar(); renderGantt(); ganttToToday() });
 $('#gToday').onclick=ganttToToday;
 $('#gDone').onclick=()=>{ gShowDone=!gShowDone; LS.set('sh.gd',gShowDone?'1':'0'); paintGBar(); renderGantt() };
+$('#gCasc').onclick=()=>{ gCasc=!gCasc; LS.set('sh.gc',gCasc?'1':'0'); paintGBar(); toast(gCasc?'相依自動順延：開（拖動前置項目時，後面的會一起往後推）':'相依自動順延：關（只標示衝突）') };
 paintGBar();
 
 function setTab(t){

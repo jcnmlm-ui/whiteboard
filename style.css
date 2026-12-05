@@ -358,3 +358,26 @@ svg.ink.dim,.sticker.dim{opacity:.15}
 #gOver{position:absolute;pointer-events:none;z-index:1}
 .gtoday{position:absolute;top:0;bottom:0;width:2px;background:var(--danger);opacity:.7}
 @media (max-width:560px){ #gTools .hint2{display:none} }
+
+/* ---- 時程 v2：進度、相依、未排程 ---- */
+#gSum{display:none;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 12px;font-size:13px;border-bottom:1px solid var(--line);background:var(--panel);flex:none}
+.gsm{display:flex;align-items:center;gap:8px}
+.gpb{display:block;height:6px;border-radius:4px;background:color-mix(in srgb,var(--mute) 25%,transparent);overflow:hidden}
+.gpb u{display:block;height:100%;background:var(--accent);text-decoration:none}
+.gpb.wide{width:120px}
+.glab .gpb{position:absolute;left:10px;right:8px;bottom:3px;height:3px}
+.glab{position:sticky}
+.lane .glab{position:sticky}
+.gtag{padding:1px 9px;border-radius:99px;font-size:12px;background:color-mix(in srgb,var(--mute) 20%,transparent)}
+.gtag.bad{background:var(--danger);color:#fff}.gtag.warn{background:var(--warn);color:#fff}
+.gsum{position:absolute;top:12px;height:8px;border-radius:4px;background:color-mix(in srgb,var(--mute) 35%,transparent);overflow:hidden}
+.gsum u{display:block;height:100%;background:var(--accent)}
+.gdeps{position:absolute;left:0;top:0;overflow:visible}
+.gdep{fill:none;stroke:var(--mute);stroke-width:1.5}
+.gdep.bad{stroke:var(--danger);stroke-dasharray:4 3}
+.gbar.conflict{outline:2px solid var(--warn);outline-offset:1px}
+.gbar.ghost{background:var(--accent);color:#fff;opacity:.75;padding:0 8px;font-size:12px;pointer-events:none;top:5px}
+.gtl.paint{cursor:crosshair;touch-action:none}
+.grow.tray .glab{cursor:pointer}
+.gtip{position:absolute;top:8px;font-size:12px;color:var(--mute);white-space:nowrap}
+.glab .gg{font-size:12px;flex:none}
